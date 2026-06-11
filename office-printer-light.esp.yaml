@@ -1,6 +1,6 @@
 substitutions:
-  friendly_name: Office Bench Light
-  name: office_bench_light
+  friendly_name: Office Printer Light
+  name: office_printer_light
 
 packages:
   esp32-base: !include packages/esp32-base.esp.yaml
@@ -47,4 +47,4 @@ light:
   model: rgb62
   gamma_correct: 1.0
   default_transition_length: 0s
-#  model: rgb62
+
