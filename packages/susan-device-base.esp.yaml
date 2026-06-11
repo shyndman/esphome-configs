@@ -1,0 +1,84 @@
+esphome:
+  friendly_name: $friendly_name
+  name: $name
+
+logger:
+  level: INFO
+
+debug:
+  update_interval: 5min
+
+time:
+  - platform: homeassistant
+    id: esptime
+    timezone: America/Toronto
+
+# Susan's house has no static-IP infrastructure, so we rely on DHCP plus the
+# dual-network fallback: prefer Scott's network (used while staging here),
+# fall back to Susan's once deployed.
+wifi:
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 1
+    - ssid: !secret susan_ssid
+      password: !secret susan_password
+      priority: 0
+
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+safe_mode:
+
+api:
+  # Remote deployment: never reboot just because HA dropped the connection.
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+
+button:
+  - platform: restart
+    name: 'Restart'
+    id: restart_button
+  - platform: safe_mode
+    name: 'Restart (Safe Mode)'
+
+binary_sensor:
+  - platform: status
+    id: node_status
+
+sensor:
+  - platform: debug
+    loop_time:
+      name: "Loop Time"
+  - platform: uptime
+    type: timestamp
+    name: Uptime Sensor
+  - platform: wifi_signal
+    name: Wifi RSSI
+    id: wifi_rssi
+    update_interval: 120s
+
+select:
+  - platform: logger
+    name: "Log Level"
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: IP
+    ssid:
+      name: SSID
+    bssid:
+      name: BSSID
+  - platform: debug
+    device:
+      name: 'Device Info'
+    reset_reason:
+      name: 'Reset Reason'

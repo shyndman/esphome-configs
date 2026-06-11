@@ -1,0 +1,7 @@
+substitutions:
+  friendly_name: 'Susan Smart Plug 2'
+  name: 'susan-smart-plug-2'
+
+packages:
+  susan-device-base: !include packages/susan-device-base.esp.yaml
+  athom-smart-plug-v3: !include packages/athom-smart-plug-v3.esp.yaml
