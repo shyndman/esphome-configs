@@ -7,6 +7,8 @@ substitutions:
 esphome:
   name: $name
   friendly_name: $friendly_name
+  includes:
+    - include/display_status_state.h
   platformio_options:
     build_flags: -DBOARD_HAS_PSRAM
     board_build.f_flash: 80000000L
@@ -23,13 +25,23 @@ esp32:
       COMPILER_OPTIMIZATION_SIZE: y
 
 wifi:
-  ssid: !secret susan_ssid
-  password: !secret susan_password
-  fast_connect: true
+  networks:
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 1
+    - ssid: !secret susan_ssid
+      password: !secret susan_password
+      priority: 0
   power_save_mode: none
   output_power: 8.5db
   enable_btm: true
   enable_rrm: true
+  on_connect:
+    - lambda: |
+        id(wifi_connected) = true;
+  on_disconnect:
+    - lambda: |
+        id(wifi_connected) = false;
 
   ap:
     ssid: "${friendly_name} Fallback"
@@ -68,6 +80,24 @@ button:
 binary_sensor:
   - platform: status
     id: node_status
+  - platform: gpio
+    id: debug_display_preview_pin
+    internal: true
+    pin:
+      number: 4
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    on_press:
+      - lambda: |-
+          susan::display::status_machine().start_preview(millis());
+
+globals:
+  - id: wifi_connected
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 external_components:
   - source: github://shyndman/personal-esphome-components/
@@ -75,8 +105,7 @@ external_components:
 
 i2c:
   - id: bus
-    sda:
-      number: 8
+    sda: 8
     scl: 9
     scan: true
     sda_pullup_enabled: true
@@ -100,46 +129,82 @@ bme68x_bsec2_i2c:
 font:
   - file:
       type: gfonts
-      family: Roboto
+      family: Space Grotesk
     id: display_line_1_font
-    size: 18
-  - file:
-      type: gfonts
-      family: Roboto
-    id: display_line_2_font
-    size: 11
+    size: 14
+  - file: assets/fonts/materialdesignicons-webfont.ttf
+    id: status_icon_font
+    size: 24
+    glyphs:
+      - "\U000F05A9"
+      - "\U000F07D0"
+      - "\U000F0319"
+  # - file:
+  #     type: gfonts
+  #     family: Roboto
+  #   id: display_line_2_font
+  #   size: 13
 
 display:
   - platform: ssd1306_i2c
     id: main_display
-    model: "SSD1306 128x32"
+    model: SH1106 128x32
     i2c_id: bus
     address: 0x3C
-    offset_y: 10
-    invert: true
-    update_interval: 1s
+    # offset_y: 10
+    #invert: true
+    update_interval: 250ms
     lambda: |-
+      if (!id(display_power).state) {
+        return;
+      }
+
+      auto &sm = susan::display::status_machine();
+      sm.tick(millis(), id(wifi_connected), id(node_status).state);
+
+      switch (sm.current()) {
+        case susan::display::Status::CONNECTING: {
+          const char *icon = susan::display::ICON_CONNECTING;
+          const char *label = "Connecting";
+          it.printf(4, 4, id(status_icon_font), "%s", icon);
+          it.printf(36, 9, id(display_line_1_font), "%s", label);
+          return;
+        }
+        case susan::display::Status::WAITING_HAOS: {
+          const char *icon = susan::display::ICON_WAITING_HAOS;
+          const char *label = "Waiting for HAOS";
+          it.printf(4, 4, id(status_icon_font), "%s", icon);
+          it.printf(36, 9, id(display_line_1_font), "%s", label);
+          return;
+        }
+        case susan::display::Status::DISCONNECTED: {
+          const char *icon = susan::display::ICON_DISCONNECTED;
+          const char *label = "Disconnected";
+          it.printf(4, 4, id(status_icon_font), "%s", icon);
+          it.printf(36, 9, id(display_line_1_font), "%s", label);
+          return;
+        }
+        case susan::display::Status::HEALTHY:
+          break;
+      }
+
       const bool has_line_1 = id(ha_display_line_1).has_state() && !id(ha_display_line_1).state.empty() &&
                               id(ha_display_line_1).state != "unknown" && id(ha_display_line_1).state != "unavailable";
       const bool has_line_2 = id(ha_display_line_2).has_state() && !id(ha_display_line_2).state.empty() &&
                               id(ha_display_line_2).state != "unknown" && id(ha_display_line_2).state != "unavailable";
-      const bool has_device_ip = id(device_ip).has_state() && !id(device_ip).state.empty() &&
-                                 id(device_ip).state != "unknown" && id(device_ip).state != "unavailable";
 
-      std::string line1 = "Waiting for HA";
+      std::string line1 = "Waiting for HAOS";
       if (has_line_1) {
         line1 = id(ha_display_line_1).state;
       }
 
-      std::string line2 = "IP pending";
+      std::string line2 = "http://susanhome.local";
       if (has_line_2) {
         line2 = id(ha_display_line_2).state;
-      } else if (has_device_ip) {
-        line2 = id(device_ip).state;
       }
 
-      it.printf(0, 0, id(display_line_1_font), "%s", line1.c_str());
-      it.printf(0, 22, id(display_line_2_font), "%s", line2.c_str());
+      it.printf(5, 0, id(display_line_1_font), "%s", line1.c_str());
+      it.printf(5, 16, id(display_line_1_font), "%s", line2.c_str());
 
 sensor:
   - platform: debug
@@ -266,3 +331,10 @@ text_sensor:
 select:
   - platform: logger
     name: Log Level
+
+switch:
+  - platform: template
+    name: Display Power
+    id: display_power
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
