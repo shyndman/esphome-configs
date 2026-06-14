@@ -14,17 +14,16 @@ time:
     timezone: America/Toronto
 
 # Susan's house has no static-IP infrastructure, so we rely on DHCP plus the
-# dual-network fallback: prefer Scott's network (used while staging here),
-# fall back to Susan's once deployed.
+# dual-network fallback: prefer Susan's network (the deployment target),
+# fall back to Scott's when staging here.
 wifi:
   networks:
-    - ssid: !secret wifi_ssid
-      password: !secret wifi_password
-      priority: 1
     - ssid: !secret susan_ssid
       password: !secret susan_password
+      priority: 1
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
       priority: 0
-
   ap:
     ssid: "${friendly_name} Fallback"
     password: !secret fallback_ap_password
