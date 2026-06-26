@@ -148,7 +148,7 @@ font:
 display:
   - platform: ssd1306_i2c
     id: main_display
-    model: SH1106 128x32
+    model: SSD1306 128x32
     i2c_id: bus
     address: 0x3C
     # offset_y: 10
