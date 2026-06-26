@@ -1,0 +1,54 @@
+substitutions:
+  friendly_name: AM Radio
+  name: am-radio
+
+packages:
+  zero: !include packages/esp32s3-zero.esp.yaml
+  ip_map: !include packages/device-ip-map.esp.yaml
+
+esphome:
+  friendly_name: $friendly_name
+  name: $name
+
+esp32:
+  partitions: include/partitions_4mb_max_app.csv
+
+logger:
+  level: INFO
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: true
+  manual_ip:
+    gateway: !secret gateway_ip
+    subnet: !secret subnet_mask
+    static_ip: ${ip_am_radio}
+  ap:
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+api:
+  reboot_timeout: 5min
+
+button:
+  - platform: restart
+    name: Restart
+
+external_components:
+  - source:
+      type: local
+      path: external_components/am_tx/components
+    components: [am_tx]
+
+switch:
+  - platform: am_tx
+    name: AM Radio
+    id: am_radio_tx
+    restore_mode: ALWAYS_OFF
+    dout_pin: GPIO4
+    clk_pin: GPIO5
+    audio_file: assets/sound/song-for-am.wav
+    sample_rate: 16000
+    loop: true
