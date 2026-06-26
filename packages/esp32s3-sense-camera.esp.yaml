@@ -7,7 +7,7 @@ substitutions:
   camera_resume_threshold_c: "65.0"
 
 packages:
-  esp32-sense-base: !include ./esp32-sense-base.esp.yaml
+  esp32s3-sense-base: !include ./esp32s3-sense-base.esp.yaml
 
 esphome:
   platformio_options:
@@ -103,8 +103,8 @@ esp32_camera:
 esp32_camera_web_server:
   - port: 8080
     mode: stream
-  # - port: 8081
-  #   mode: snapshot
+  - port: 8081
+    mode: snapshot
 
 number:
   - platform: template
@@ -379,3 +379,5 @@ binary_sensor:
               if (fps > 0.0f) {
                 const uint32_t ms = (uint32_t)(1000.0f / fps);
                 id(espcam).set_max_update_interval(ms);
+              }
+            }
