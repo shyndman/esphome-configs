@@ -52,3 +52,45 @@ switch:
     audio_file: assets/sound/song-for-am.wav
     sample_rate: 16000
     loop: true
+    on_turn_on:
+      - light.turn_on:
+          id: pcb_led
+          effect: Beat
+    on_turn_off:
+      - light.turn_on:
+          id: pcb_led
+          effect: None
+          brightness: 60%
+          red: 70%
+          green: 0%
+          blue: 100%
+
+light:
+  - id: !extend pcb_led
+    effects:
+      - strobe:
+          name: Beat
+          colors:
+            - state: true
+              brightness: 100%
+              red: 70%
+              green: 0%
+              blue: 100%
+              duration: 120ms
+            - state: false
+              duration: 366ms
+
+binary_sensor:
+  - platform: gpio
+    name: Play Button
+    id: play_button
+    pin:
+      number: GPIO1
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on: 10ms
+    on_press:
+      - switch.toggle: am_radio_tx
