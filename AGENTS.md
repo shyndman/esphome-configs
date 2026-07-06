@@ -26,11 +26,15 @@ This repository is an ESPHome configuration monorepo for Home Assistant-connecte
 - `docs/` — design notes and hardware references
 
 ## Development Commands
-- Do **not** run `esphome config <device>.esp.yaml`, `esphome compile <device>.esp.yaml`, or any other build/validation command unless explicitly asked to do so.
+- **Always** run `esphome config <device>.esp.yaml` to validate a config after changing it.
+- Do **not** compile automatically. On completing a task, ask which the user wants:
+  1. compile
+  2. compile and flash over USB
+  3. compile and flash over LAN (OTA)
 - Validate config: `esphome config <device>.esp.yaml`
 - Compile firmware: `esphome compile <device>.esp.yaml`
 - Flash over USB: `esphome upload --device /dev/ttyUSB0 <device>.esp.yaml`
-- Flash OTA: `esphome upload <device>.esp.yaml`
+- Flash OTA (LAN, non-interactive): `esphome upload <device>.esp.yaml --device <ip>` — the `--device` flag skips the interactive target menu; every device's `<ip>` lives in `packages/device-ip-map.esp.yaml`.
 - Stream logs: `esphome logs <device>.esp.yaml`
 - Clean build artifacts: `esphome clean <device>.esp.yaml`
 
@@ -58,7 +62,7 @@ Useful helpers:
 
 ## Important Files
 - `packages/device-base.esp.yaml` — base stack used by most devices
-- `packages/device-ip-map.esp.yaml` — centralized static IP substitution map
+- `packages/device-ip-map.esp.yaml` — centralized static IP substitution map; holds the static IP for **every** device as `ip_<device_name>`, used both for OTA static-IP wiring and as the `--device` target when flashing over LAN.
 - `thermostat-controller.esp.yaml` — thermostat climate control + relay orchestration
 - `packages/thermostat/defaults.esp.yaml` — shared thermostat substitutions and defaults
 - `include/thermostat_slider_state.h` — setpoint/slider math
@@ -73,7 +77,7 @@ Useful helpers:
 
 ## Testing & QA
 - No formal unit-test framework or CI pipeline is defined in-repo.
-- QA is command-driven and hardware-observed, but agents must not run validation or build commands unless explicitly requested:
+- QA is command-driven and hardware-observed. Always run `esphome config <device>.esp.yaml` to validate after changes; never compile or flash without first asking via the task-completion prompt (compile / compile+USB / compile+LAN):
   1. `esphome config <device>.esp.yaml` validates configuration.
   2. `esphome compile <device>.esp.yaml` compiles firmware.
   3. `esphome logs <device>.esp.yaml` verifies boot/runtime behavior after deploy.
