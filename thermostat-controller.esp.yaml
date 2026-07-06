@@ -1,52 +1,25 @@
 substitutions:
   friendly_name: Theoretical Thermostat
   name: theoretical_thermostat
-  # udp_audio_host: 192.168.86.38
-  # udp_audio_port: '7000'
   hvac_min_off_time: 2min
+  # Drives the onboard NeoPixel (pcb_led) as a boot/wifi/api status indicator.
+  system_status_led_id: pcb_led
 
 packages:
   esp32-base: !include packages/esp32-base.esp.yaml
-  sense: !include packages/esp32s3-sense-base.esp.yaml
+  zero: !include packages/esp32s3-zero.esp.yaml
   thermostat-shared: !include packages/thermostat/defaults.esp.yaml
-  # The thermostat's climate sensor, which has the ability to "smell". While it
-  # detects air quality and bad breath by default, you can train its little
-  # on-board model to smell
-  bme68x: !include packages/bme68x.esp.yaml
-
-external_components:
-  # Audio is streamed from the thermostat's mic to a local transcription server.
-  - source: github://shyndman/personal-esphome-components/
-    components: [udp_audio_streamer]
-    refresh: 1s
-
-esphome:
-  on_boot:
-    priority: -100
-    then:
-      - script.execute: update_hvac_action_led
-
-globals:
-  # The HVAC mode currently being displayed through some RGBW LEDs
-  - id: displayed_hvac_mode
-    type: int
-    restore_value: no
-    initial_value: '0'
+  rgb-status-led: !include packages/rgb-status-led.esp.yaml
 
 logger:
   level: DEBUG
   initial_level: INFO
   logs:
-    esp32_camera_web_server: INFO
-    esp32_camera: INFO
     light: WARN
     sensor: INFO
     switch: DEBUG
 
 i2c:
-  # We killed a couple pins on this Sense board by inserting it reversed into a
-  # socket, so we adapt
-  - id: !remove bus_i2c
   - id: bus_i2c
     sda: 43
     scl: 44
@@ -169,6 +142,19 @@ sensor:
     id: target_room_humidity
     entity_id: sensor.theoretical_thermostat_target_room_humidity
 
+  # On-device climate sensor. Fallback for room temperature when Home Assistant
+  # is unavailable.
+  - platform: dht
+    pin: 2
+    model: DHT22
+    update_interval: 30s
+    temperature:
+      name: 'DHT22 Temperature'
+      id: dht_temperature
+    humidity:
+      name: 'DHT22 Humidity'
+      id: dht_humidity
+
   - platform: template
     name: Effective Room Temperature
     id: effective_target_room_temperature
@@ -185,8 +171,8 @@ sensor:
           !isnan(id(target_room_temperature).state)) {
         return id(target_room_temperature).state;
       }
-      if (id(bme68x_temperature).has_state() && !isnan(id(bme68x_temperature).state)) {
-        return id(bme68x_temperature).state;
+      if (id(dht_temperature).has_state() && !isnan(id(dht_temperature).state)) {
+        return id(dht_temperature).state;
       }
       return NAN;
 
@@ -260,21 +246,21 @@ switch:
     id: pin_ac
     name: A⁄C Relay Switch
     internal: True
-    pin: 1
+    pin: 8
     interlock: &hvac_interlock_group [pin_ac, pin_heat]
     interlock_wait_time: ${hvac_min_off_time}
   - platform: gpio
     id: pin_heat
     name: Heat Relay Switch
     internal: True
-    pin: 5
+    pin: 9
     interlock: *hvac_interlock_group
     interlock_wait_time: ${hvac_min_off_time}
   - platform: gpio
     id: pin_fan
     name: Fan Relay Switch
     internal: True
-    pin: 3
+    pin: 10
 
 binary_sensor:
   # The computed sensors are reevaluated on every iteration of esphome's main
@@ -294,7 +280,6 @@ binary_sensor:
         - lambda: |-
             if (id(computed_ac).state) id(pin_ac).turn_on();
             else id(pin_ac).turn_off();
-        - script.execute: update_hvac_action_led
   - platform: template
     name: Computed Heat
     id: computed_heat
@@ -309,7 +294,6 @@ binary_sensor:
         - lambda: |-
             if (id(computed_heat).state) id(pin_heat).turn_on();
             else id(pin_heat).turn_off();
-        - script.execute: update_hvac_action_led
   - platform: template
     name: Computed Fan
     id: computed_fan
@@ -328,56 +312,3 @@ binary_sensor:
         - lambda: |-
             if (id(computed_fan).state) id(pin_fan).turn_on();
             else id(pin_fan).turn_off();
-        - script.execute: update_hvac_action_led
-light:
-  - platform: esp32_rmt_led_strip
-    name: 'HVAC Action LED'
-    id: hvac_action_led
-    pin: 4
-    num_leds: 1
-    chipset: ws2812
-    rgb_order: GRB
-    is_rgbw: true
-    restore_mode: ALWAYS_OFF
-    # color_correct: [10%, 10%, 10%, 10%]
-    effects:
-      - pulse:
-          name: 'pulse'
-          transition_length: 0.5s
-          update_interval: 0.5s
-          min_brightness: 0%
-          max_brightness: 8%
-
-script:
-  - id: update_hvac_action_led
-    mode: restart
-    then:
-      - lambda: |-
-          if (!id(hvac_action_led).is_ready()) {
-            ESP_LOGD("update_hvac_action_led", "HVAC action LED not ready; skipping update");
-            return;
-          }
-          auto call = id(hvac_action_led).turn_on();
-          call.set_effect("pulse");
-          call.set_color_mode(esphome::light::ColorMode::RGB_WHITE);
-
-          // If fan is off, turn off LED and exit early
-          if (!id(computed_fan).state) {
-            id(hvac_action_led).turn_off().set_brightness(0.08f).perform();
-            return;
-          }
-
-          // Heating mode - white light
-          if (id(computed_heat).state) {
-            call.set_rgbw(0.0f, 0.0f, 0.0f, 1.0f).set_brightness(0.08f).perform();
-            return;
-          }
-
-          // Cooling mode - yellow light
-          if (id(computed_ac).state) {
-            call.set_rgb(1.0f, 1.0f, 0.0f).set_brightness(0.08f).perform();
-            return;
-          }
-
-          // Fan only mode - green light
-          call.set_rgb(0.0f, 1.0f, 0.0f).set_brightness(0.08f).perform();
