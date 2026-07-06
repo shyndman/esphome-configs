@@ -3,6 +3,7 @@
 #ifdef USE_ESP_IDF
 
 #include "esphome/core/log.h"
+#include <driver/gpio.h>
 
 namespace esphome {
 namespace am_tx {
@@ -37,6 +38,7 @@ void AmTxSwitch::setup() {
     this->mark_failed();
     return;
   }
+  this->set_idle_high_();
 }
 
 void AmTxSwitch::write_state(bool state) {
@@ -46,6 +48,7 @@ void AmTxSwitch::write_state(bool state) {
       return;
     }
     this->running_ = true;
+    this->route_to_i2s_();
     i2s_channel_enable(this->tx_handle_);
     xTaskCreatePinnedToCore(&AmTxSwitch::stream_task, "am_tx", 4096, this, 5, &this->task_handle_, 1);
   } else {
@@ -80,8 +83,24 @@ void AmTxSwitch::run_stream_() {
 
 done:
   i2s_channel_disable(this->tx_handle_);
+  this->set_idle_high_();
   this->running_ = false;
   this->task_handle_ = nullptr;
+}
+
+void AmTxSwitch::set_idle_high_() {
+  gpio_reset_pin((gpio_num_t) this->dout_pin_);
+  gpio_set_direction((gpio_num_t) this->dout_pin_, GPIO_MODE_OUTPUT);
+  gpio_set_level((gpio_num_t) this->dout_pin_, 1);
+}
+
+void AmTxSwitch::route_to_i2s_() {
+  i2s_pdm_tx_gpio_config_t gpio_cfg = {
+      .clk = (gpio_num_t) this->clk_pin_,
+      .dout = (gpio_num_t) this->dout_pin_,
+      .invert_flags = {.clk_inv = false},
+  };
+  i2s_channel_reconfig_pdm_tx_gpio(this->tx_handle_, &gpio_cfg);
 }
 
 void AmTxSwitch::loop() {

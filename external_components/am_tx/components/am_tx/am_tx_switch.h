@@ -32,6 +32,8 @@ class AmTxSwitch : public switch_::Switch, public Component {
   void write_state(bool state) override;
   static void stream_task(void *param);
   void run_stream_();
+  void set_idle_high_();
+  void route_to_i2s_();
 
   uint8_t dout_pin_{0};
   uint8_t clk_pin_{0};
