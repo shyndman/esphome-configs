@@ -1,3 +1,29 @@
+.CLIMATE_PRESETS: &preset_anchor
+  preset:
+    - name: home
+      default_target_temperature_low: 22
+      default_target_temperature_high: 23.8
+      mode: HEAT_COOL
+      fan_mode: AUTO
+    - name: eco
+      default_target_temperature_low: 21
+      default_target_temperature_high: 26
+      mode: HEAT_COOL
+      fan_mode: AUTO
+    - name: sleep
+      default_target_temperature_low: 21.5
+      default_target_temperature_high: 23.8
+      mode: HEAT_COOL
+      fan_mode: AUTO
+    # What's interesting about away is that it's driven by an automation based
+    # on whether any of us are home
+    - name: away
+      default_target_temperature_low: 16
+      default_target_temperature_high: 30
+      mode: HEAT_COOL
+      fan_mode: AUTO
+
+
 substitutions:
   friendly_name: Theoretical Thermostat
   name: theoretical_thermostat
@@ -106,29 +132,7 @@ climate:
       then:
         - switch.turn_off: requested_fan
 
-    preset:
-      - name: home
-        default_target_temperature_low: 22
-        default_target_temperature_high: 24.5
-        mode: HEAT_COOL
-        fan_mode: AUTO
-      - name: eco
-        default_target_temperature_low: 21
-        default_target_temperature_high: 26
-        mode: HEAT_COOL
-        fan_mode: AUTO
-      - name: sleep
-        default_target_temperature_low: 21
-        default_target_temperature_high: 23
-        mode: HEAT_COOL
-        fan_mode: AUTO
-      # What's interesting about away is that it's driven by an automation based
-      # on whether any of us are home, including Henry the dog ()
-      - name: away
-        default_target_temperature_low: 16
-        default_target_temperature_high: 30
-        mode: HEAT_COOL
-        fan_mode: AUTO
+    <<: *preset_anchor
 
 sensor:
   # Room
