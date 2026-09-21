@@ -1,0 +1,65 @@
+substitutions:
+  friendly_name: Ender Keys
+  name: ender_keys
+
+packages:
+  esp32-base: !include packages/esp32-base.esp.yaml
+  supermini: !include packages/esp32c3-supermini.esp.yaml
+
+matrix_keypad:
+  id: ender_keypad
+  rows:
+    - pin: 3
+    - pin: 2
+    - pin: 20
+    - pin: 21
+  columns:
+    - pin:
+        number: 10
+        mode: INPUT_PULLUP
+    - pin:
+        number: 9
+        mode: INPUT_PULLUP
+    - pin:
+        number: 0
+        mode: INPUT_PULLUP
+    - pin:
+        number: 1
+        mode: INPUT_PULLUP
+  keys: "D#0*C987B654A321"
+  has_diodes: true
+  on_key:
+    - lambda: ESP_LOGI("keypad", "Key '%c' pressed", static_cast<char>(x));
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: key_lights
+    name: Key Lights
+    pin: 5
+    num_leds: 75
+    chipset: WS2812
+    channel_colors: GRB
+    restore_mode: ALWAYS_ON
+    effects:
+      - addressable_lambda:
+          name: Random Groups
+          update_interval: 2s
+          lambda: |-
+            constexpr size_t kGroupSize = 5;
+            constexpr uint8_t kSaturation = 255;
+            constexpr uint8_t kValue = 255;
+            const auto first_color =
+                ESPHSVColor(random_uint32() & 0xFF, kSaturation, kValue).to_rgb();
+            const auto second_color =
+                ESPHSVColor(random_uint32() & 0xFF, kSaturation, kValue).to_rgb();
+            it.all() = Color::BLACK;
+            it.range(0, kGroupSize) = first_color;
+            it.range(kGroupSize, 2 * kGroupSize) = second_color;
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - light.turn_on:
+          id: key_lights
+          effect: Random Groups
