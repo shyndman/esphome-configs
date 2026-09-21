@@ -1,0 +1,7 @@
+substitutions:
+  friendly_name: "Rig Plug"
+  name: "rig_plug"
+
+packages:
+  susan-device-base: !include packages/device-base.esp.yaml
+  athom-smart-plug-v3: !include packages/athom-smart-plug-v3.esp.yaml
