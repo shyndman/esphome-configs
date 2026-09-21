@@ -1,0 +1,394 @@
+substitutions:
+  friendly_name: Rig Friend
+  name: rig_friend
+  bmc_url: https://192.168.84.240
+  bmc_username: !secret rig_bmc_username
+  bmc_password: !secret rig_bmc_password
+  stable_post_code_update_limit: "10"
+  slow_poll_interval_ms: "10000"
+
+packages:
+  esp32-base: !include packages/esp32-base.esp.yaml
+  zero: !include packages/esp32s3-zero.esp.yaml
+
+http_request:
+  verify_ssl: false
+
+json:
+
+globals:
+  - id: bmc_session_cookie
+    type: std::string
+  - id: bmc_csrf_token
+    type: std::string
+  - id: post_code
+    type: int16_t
+    initial_value: "-1"
+  - id: post_code_response_valid
+    type: bool
+    initial_value: "false"
+  - id: stable_post_code_updates
+    type: uint8_t
+    initial_value: "0"
+  - id: stable_post_code_class
+    type: uint8_t
+    initial_value: "0"
+  - id: slow_post_code_polling
+    type: bool
+    initial_value: "false"
+  - id: last_poll_request_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: host_power_state_valid
+    type: bool
+    initial_value: "false"
+  - id: host_powered
+    type: bool
+    initial_value: "false"
+
+spi:
+  clk_pin: GPIO2
+  mosi_pin: GPIO1
+  interface: hardware
+
+
+display:
+  - platform: mipi_spi
+    id: post_code_display
+    model: ST7735
+    cs_pin: GPIO8
+    dc_pin: GPIO6
+    reset_pin: GPIO4
+    enable_pin: GPIO7
+    data_rate: 10MHz
+    dimensions:
+      width: 80
+      height: 160
+      offset_width: 24
+      offset_height: 0
+      pad_width: 24
+      pad_height: 0
+    rotation: 90°
+    color_order: bgr
+    invert_colors: false
+    update_interval: 1s
+    auto_clear_enabled: true
+    lambda: |-
+      ESP_LOGD(
+          "rig_friend",
+          "Rendering display frame: powered=%s valid=%s post_code=%d",
+          id(host_power_state_valid) && id(host_powered) ? "true" : "false",
+          id(post_code_response_valid) ? "true" : "false",
+          id(post_code));
+      if (id(host_power_state_valid) && !id(host_powered)) {
+        it.fill(Color::BLACK);
+        return;
+      }
+
+      it.fill(Color::BLACK);
+      const int center_x = it.get_width() / 2;
+      const int center_y = it.get_height() / 2;
+      Color text_color = Color::WHITE;
+      if (id(stable_post_code_updates) >= ${stable_post_code_update_limit}) {
+        if (id(stable_post_code_class) == 1) {
+          text_color = Color(66, 135, 245);
+        } else if (id(stable_post_code_class) == 2) {
+          text_color = Color(255, 0, 0);
+        }
+      }
+      if (!id(post_code_response_valid)) {
+        it.printf(center_x, center_y, id(post_code_font), text_color, TextAlign::CENTER, "hi");
+      } else if (id(post_code) == -1) {
+        it.printf(center_x, center_y, id(post_code_font), text_color, TextAlign::CENTER, "--");
+      } else {
+        it.printf(center_x, center_y, id(post_code_font), text_color, TextAlign::CENTER, "0x%02X", id(post_code));
+      }
+
+font:
+  - id: post_code_font
+    file: "gfonts://JetBrains Mono@500"
+    size: 64
+    bpp: 8
+    glyphs: "-0123456789ABCDEFRxhi"
+
+script:
+  - id: authenticate_with_bmc
+    mode: single
+    then:
+      - http_request.post:
+          url: ${bmc_url}/api/session
+          request_headers:
+            Content-Type: application/x-www-form-urlencoded
+          body: !lambda |-
+            const auto form_encode = [](const char *value) -> std::string {
+              constexpr char HEX_DIGITS[] = "0123456789ABCDEF";
+              const std::string input(value);
+              std::string encoded;
+              encoded.reserve(input.size() * 3);
+              for (const char character : input) {
+                const uint8_t byte = static_cast<uint8_t>(character);
+                const bool unreserved =
+                    (byte >= 'A' && byte <= 'Z') ||
+                    (byte >= 'a' && byte <= 'z') ||
+                    (byte >= '0' && byte <= '9') ||
+                    byte == '-' || byte == '_' || byte == '.' || byte == '~';
+                if (unreserved) {
+                  encoded.push_back(character);
+                } else {
+                  encoded.push_back('%');
+                  encoded.push_back(HEX_DIGITS[byte >> 4]);
+                  encoded.push_back(HEX_DIGITS[byte & 0x0F]);
+                }
+              }
+              return encoded;
+            };
+            return "username=" + form_encode(R"bmc(${bmc_username})bmc") +
+                   "&password=" + form_encode(R"bmc(${bmc_password})bmc");
+          capture_response: true
+          collect_headers:
+            - Set-Cookie
+          on_response:
+            then:
+              - lambda: |-
+                  if (response->status_code != 200) {
+                    ESP_LOGE("rig_friend", "BMC login failed with HTTP status %d", response->status_code);
+                    id(bmc_session_cookie).clear();
+                    id(bmc_csrf_token).clear();
+                    id(post_code_response_valid) = false;
+                    id(post_code_display).update();
+                    return;
+                  }
+
+                  std::string session_cookie = response->get_response_header("Set-Cookie");
+                  const size_t cookie_end = session_cookie.find(';');
+                  if (cookie_end != std::string::npos) {
+                    session_cookie.resize(cookie_end);
+                  }
+
+                  std::string csrf_token;
+                  const bool parsed = json::parse_json(body, [&csrf_token](JsonObject root) -> bool {
+                    const JsonVariant token = root["CSRFToken"];
+                    if (!token.is<const char *>()) {
+                      return false;
+                    }
+                    csrf_token = token.as<const char *>();
+                    return !csrf_token.empty();
+                  });
+                  if (!parsed || session_cookie.empty() || csrf_token.empty()) {
+                    ESP_LOGE("rig_friend", "BMC login response did not contain a session cookie and CSRF token");
+                    id(bmc_session_cookie).clear();
+                    id(bmc_csrf_token).clear();
+                    id(post_code_response_valid) = false;
+                    id(post_code_display).update();
+                    return;
+                  }
+
+                  id(bmc_session_cookie) = std::move(session_cookie);
+                  id(bmc_csrf_token) = std::move(csrf_token);
+                  ESP_LOGI("rig_friend", "Authenticated with the Rig BMC in %u ms", response->duration_ms);
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGE("rig_friend", "BMC login request failed");
+                  id(bmc_session_cookie).clear();
+                  id(bmc_csrf_token).clear();
+                  id(post_code_response_valid) = false;
+                  id(post_code_display).update();
+
+  - id: poll_post_code
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return id(bmc_session_cookie).empty() || id(bmc_csrf_token).empty();
+          then:
+            - script.execute: authenticate_with_bmc
+          else:
+            - lambda: |-
+                id(last_poll_request_ms) = millis();
+                ESP_LOGI("rig_friend", "Requesting the host power state");
+            - http_request.get:
+                url: ${bmc_url}/api/chassis-status
+                request_headers:
+                  Cookie: !lambda return id(bmc_session_cookie).c_str();
+                  X-CSRFTOKEN: !lambda return id(bmc_csrf_token).c_str();
+                capture_response: true
+                max_response_buffer_size: 256
+                on_response:
+                  then:
+                    - lambda: |-
+                        if (response->status_code == 401 || response->status_code == 403) {
+                          ESP_LOGW("rig_friend", "BMC session expired with HTTP status %d", response->status_code);
+                          id(bmc_session_cookie).clear();
+                          id(bmc_csrf_token).clear();
+                          return;
+                        }
+                        if (response->status_code != 200) {
+                          ESP_LOGE("rig_friend", "Host power request failed with HTTP status %d", response->status_code);
+                          return;
+                        }
+
+                        int power_status = -1;
+                        const bool parsed = json::parse_json(body, [&power_status](JsonObject root) -> bool {
+                          const JsonVariant value = root["power_status"];
+                          if (!value.is<int>()) {
+                            return false;
+                          }
+                          power_status = value.as<int>();
+                          return power_status == 0 || power_status == 1;
+                        });
+                        if (!parsed) {
+                          ESP_LOGE("rig_friend", "Host power response did not contain a valid power_status value");
+                          return;
+                        }
+
+                        const bool was_power_state_valid = id(host_power_state_valid);
+                        const bool was_powered = id(host_powered);
+                        id(host_power_state_valid) = true;
+                        id(host_powered) = power_status == 1;
+                        if (!id(host_powered)) {
+                          if (!was_power_state_valid || was_powered) {
+                            ESP_LOGI("rig_friend", "The host is unpowered; blanking the display");
+                          }
+                          id(post_code_response_valid) = false;
+                          id(stable_post_code_updates) = 0;
+                          id(stable_post_code_class) = 0;
+                          id(slow_post_code_polling) = true;
+                          id(post_code_display).update();
+                        } else if (!was_power_state_valid || !was_powered) {
+                          ESP_LOGI("rig_friend", "The host is powered");
+                          id(slow_post_code_polling) = false;
+                        }
+                on_error:
+                  then:
+                    - lambda: ESP_LOGE("rig_friend", "Host power request failed");
+            - if:
+                condition:
+                  lambda: |-
+                    return !id(bmc_session_cookie).empty() &&
+                           !id(bmc_csrf_token).empty() &&
+                           id(host_power_state_valid) &&
+                           id(host_powered);
+                then:
+                  - lambda: ESP_LOGI("rig_friend", "Requesting the latest BIOS POST code");
+                  - http_request.get:
+                      url: ${bmc_url}/api/bios-post-code
+                      request_headers:
+                        Cookie: !lambda return id(bmc_session_cookie).c_str();
+                        X-CSRFTOKEN: !lambda return id(bmc_csrf_token).c_str();
+                      capture_response: true
+                      max_response_buffer_size: 3000
+                      on_response:
+                        then:
+                          - lambda: |-
+                              ESP_LOGI(
+                                  "rig_friend",
+                                  "POST-code response status=%d duration=%u ms bytes=%u",
+                                  response->status_code,
+                                  response->duration_ms,
+                                  static_cast<unsigned>(body.size()));
+
+                              if (response->status_code == 401 || response->status_code == 403) {
+                                ESP_LOGW("rig_friend", "BMC session expired with HTTP status %d", response->status_code);
+                                id(bmc_session_cookie).clear();
+                                id(bmc_csrf_token).clear();
+                                id(post_code_response_valid) = false;
+                                id(post_code_display).update();
+                                return;
+                              }
+                              if (response->status_code != 200) {
+                                ESP_LOGE("rig_friend", "POST-code request failed with HTTP status %d", response->status_code);
+                                id(post_code_response_valid) = false;
+                                id(post_code_display).update();
+                                return;
+                              }
+
+                              int16_t next_post_code = -1;
+                              const bool parsed = json::parse_json(body, [&next_post_code](JsonObject root) -> bool {
+                                const JsonVariant value = root["last_bios_post"];
+                                if (!value.is<int>()) {
+                                  return false;
+                                }
+                                const int code = value.as<int>();
+                                if (code < -1 || code > 0xFF) {
+                                  return false;
+                                }
+                                next_post_code = static_cast<int16_t>(code);
+                                return true;
+                              });
+                              if (!parsed) {
+                                ESP_LOGE("rig_friend", "POST-code response did not contain a valid last_bios_post value");
+                                id(post_code_response_valid) = false;
+                                id(post_code_display).update();
+                                return;
+                              }
+
+                              constexpr uint8_t NORMAL_POST_CODE_CLASS = 0;
+                              constexpr uint8_t BOOTED_POST_CODE_CLASS = 1;
+                              constexpr uint8_t FAILED_POST_CODE_CLASS = 2;
+                              uint8_t next_post_code_class = NORMAL_POST_CODE_CLASS;
+                              if (next_post_code == 0x14 || next_post_code == 0x15) {
+                                next_post_code_class = BOOTED_POST_CODE_CLASS;
+                              } else if (next_post_code == 0xC2 || next_post_code == 0xC9) {
+                                next_post_code_class = FAILED_POST_CODE_CLASS;
+                              }
+
+                              if (next_post_code_class == NORMAL_POST_CODE_CLASS) {
+                                id(stable_post_code_updates) = 0;
+                              } else if (next_post_code_class == id(stable_post_code_class)) {
+                                if (id(stable_post_code_updates) < ${stable_post_code_update_limit}) {
+                                  ++id(stable_post_code_updates);
+                                }
+                              } else {
+                                id(stable_post_code_updates) = 1;
+                              }
+                              id(stable_post_code_class) = next_post_code_class;
+
+                              const bool booted_code_is_stable =
+                                  next_post_code_class == BOOTED_POST_CODE_CLASS &&
+                                  id(stable_post_code_updates) == ${stable_post_code_update_limit};
+                              if (booted_code_is_stable && !id(slow_post_code_polling)) {
+                                ESP_LOGI(
+                                    "rig_friend",
+                                    "POST code remained at 0x14 or 0x15 for %u updates; polling every 10 seconds",
+                                    static_cast<unsigned>(${stable_post_code_update_limit}));
+                              } else if (!booted_code_is_stable && id(slow_post_code_polling)) {
+                                ESP_LOGI("rig_friend", "POST code changed; resuming fast polling");
+                              }
+                              id(slow_post_code_polling) = booted_code_is_stable;
+
+                              id(post_code) = next_post_code;
+                              id(post_code_response_valid) = true;
+                              id(post_code_display).update();
+                              if (next_post_code == -1) {
+                                ESP_LOGI("rig_friend", "No BIOS POST code is available");
+                              } else {
+                                ESP_LOGI(
+                                    "rig_friend",
+                                    "BIOS POST code is 0x%02X after %u ms",
+                                    next_post_code,
+                                    response->duration_ms);
+                              }
+                      on_error:
+                        then:
+                          - lambda: |-
+                              ESP_LOGE("rig_friend", "POST-code request failed");
+                              id(post_code_response_valid) = false;
+                              id(post_code_display).update();
+
+interval:
+  - interval: 100ms
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (id(bmc_session_cookie).empty() || id(bmc_csrf_token).empty()) {
+                return true;
+              }
+              if (!id(slow_post_code_polling)) {
+                return true;
+              }
+              return static_cast<uint32_t>(millis() - id(last_poll_request_ms)) >=
+                     ${slow_poll_interval_ms};
+          then:
+            - script.execute: poll_post_code
