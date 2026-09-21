@@ -4,7 +4,7 @@ substitutions:
 
 packages:
   esp32-base: !include packages/esp32-base.esp.yaml
-  esp32c3-supermini: !include packages/esp32c3-supermini.esp.yaml
+  esp32s3-zero: !include packages/esp32s3-zero.esp.yaml
 
 logger:
   level: DEBUG
@@ -12,9 +12,17 @@ logger:
 binary_sensor:
   - platform: gpio
     pin:
-      number: GPIO3
+      number: GPIO1
       mode:
         input: true
         pullup: true
       inverted: true
     name: Hilary bed presence
+  - platform: gpio
+    pin:
+      number: GPIO4
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    name: Scott bed presence
