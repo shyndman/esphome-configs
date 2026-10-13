@@ -1,0 +1,82 @@
+# Waveshare ESP32-S3-Matrix hardware package.
+# Include this package under a device's packages section.
+# Hardware: https://www.waveshare.com/esp32-s3-matrix.htm
+# LED wiring: https://docs.waveshare.com/ESP32-S3-Matrix/Resources-And-Documents
+#
+# The LED chain starts at the top right and runs down each column.
+# The next column is to the left. The columns are not serpentine.
+
+esphome:
+  platformio_options:
+    build_flags: -DBOARD_HAS_PSRAM
+    board_build.f_flash: 80000000L
+    board_build.flash_mode: qio
+
+esp32:
+  board: esp32-s3-devkitc-1
+  cpu_frequency: 240MHz
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: quad
+  speed: 80MHz
+
+light:
+  - platform: esp32_rmt_led_strip
+    name: "PCB LED Matrix"
+    id: pcb_led
+    pin: 14
+    num_leds: 64
+    chipset: ws2812
+    channel_colors: GRB
+    restore_mode: ALWAYS_OFF
+    # Limit output below the manufacturer's example brightness of 40/255.
+    # CAUTION: High LED brightness can overheat and damage the board.
+    color_correct: [15%, 15%, 15%]
+
+# The onboard QMI8658C uses GPIO11/12. Its grounded SA0 selects 0x6A.
+# The six motion sensors expose acceleration and angular rate on each axis.
+i2c:
+  - id: pcb_i2c
+    sda: 11
+    scl: 12
+
+motion:
+  - platform: qmi8658
+    id: pcb_imu
+    i2c_id: pcb_i2c
+    address: 0x6A
+
+sensor:
+  - platform: motion
+    motion_id: pcb_imu
+    type: acceleration_x
+    name: "PCB Acceleration X"
+    id: pcb_acceleration_x
+  - platform: motion
+    motion_id: pcb_imu
+    type: acceleration_y
+    name: "PCB Acceleration Y"
+    id: pcb_acceleration_y
+  - platform: motion
+    motion_id: pcb_imu
+    type: acceleration_z
+    name: "PCB Acceleration Z"
+    id: pcb_acceleration_z
+  - platform: motion
+    motion_id: pcb_imu
+    type: angular_rate_x
+    name: "PCB Angular Rate X"
+    id: pcb_angular_rate_x
+  - platform: motion
+    motion_id: pcb_imu
+    type: angular_rate_y
+    name: "PCB Angular Rate Y"
+    id: pcb_angular_rate_y
+  - platform: motion
+    motion_id: pcb_imu
+    type: angular_rate_z
+    name: "PCB Angular Rate Z"
+    id: pcb_angular_rate_z
