@@ -30,53 +30,56 @@ light:
     pin: 14
     num_leds: 64
     chipset: ws2812
-    channel_colors: GRB
+    channel_colors: RGB
     restore_mode: ALWAYS_OFF
-    # Limit output below the manufacturer's example brightness of 40/255.
-    # CAUTION: High LED brightness can overheat and damage the board.
-    color_correct: [15%, 15%, 15%]
 
-# The onboard QMI8658C uses GPIO11/12. Its grounded SA0 selects 0x6A.
+# The onboard QMI8658C uses GPIO11/12 and scans at 0x6B on this board.
 # The six motion sensors expose acceleration and angular rate on each axis.
+# The temperature sensor reports the IMU chip temperature in degrees Celsius.
 i2c:
   - id: pcb_i2c
     sda: 11
     scl: 12
+    scan: true
 
 motion:
   - platform: qmi8658
     id: pcb_imu
     i2c_id: pcb_i2c
-    address: 0x6A
+    address: 0x6B
 
 sensor:
   - platform: motion
+    id: pcb_acceleration_x
+    name: "PCB Acceleration X"
     motion_id: pcb_imu
     type: acceleration_x
-    name: "PCB Acceleration X"
-    id: pcb_acceleration_x
   - platform: motion
+    id: pcb_acceleration_y
+    name: "PCB Acceleration Y"
     motion_id: pcb_imu
     type: acceleration_y
-    name: "PCB Acceleration Y"
-    id: pcb_acceleration_y
   - platform: motion
+    id: pcb_acceleration_z
+    name: "PCB Acceleration Z"
     motion_id: pcb_imu
     type: acceleration_z
-    name: "PCB Acceleration Z"
-    id: pcb_acceleration_z
   - platform: motion
+    id: pcb_angular_rate_x
+    name: "PCB Angular Rate X"
     motion_id: pcb_imu
     type: angular_rate_x
-    name: "PCB Angular Rate X"
-    id: pcb_angular_rate_x
   - platform: motion
+    id: pcb_angular_rate_y
     motion_id: pcb_imu
     type: angular_rate_y
     name: "PCB Angular Rate Y"
-    id: pcb_angular_rate_y
   - platform: motion
+    id: pcb_angular_rate_z
     motion_id: pcb_imu
     type: angular_rate_z
     name: "PCB Angular Rate Z"
-    id: pcb_angular_rate_z
+  - platform: qmi8658
+    id: pcb_imu_temperature
+    name: "PCB IMU Temperature"
+    qmi8658_id: pcb_imu
