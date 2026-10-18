@@ -85,17 +85,20 @@ display:
         return;
       }
 
-      it.fill(Color::BLACK);
       const int center_x = it.get_width() / 2;
       const int center_y = it.get_height() / 2;
+      Color background_color = Color::BLACK;
       Color text_color = Color::WHITE;
       if (id(stable_post_code_updates) >= ${stable_post_code_update_limit}) {
         if (id(stable_post_code_class) == 1) {
+          background_color = Color(13, 27, 49);
           text_color = Color(66, 135, 245);
         } else if (id(stable_post_code_class) == 2) {
+          background_color = Color(51, 0, 0);
           text_color = Color(255, 0, 0);
         }
       }
+      it.fill(background_color);
       if (!id(post_code_response_valid)) {
         it.printf(center_x, center_y, id(post_code_font), text_color, TextAlign::CENTER, "hi");
       } else if (id(post_code) == -1) {
