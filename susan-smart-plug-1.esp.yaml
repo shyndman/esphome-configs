@@ -4,4 +4,4 @@ substitutions:
 
 packages:
   susan-device-base: !include packages/susan-device-base.esp.yaml
-  athom-smart-plug-v3: !include packages/athom-smart-plug-v3.esp.yaml
+  athom-smart-plug-v3: !include packages/thermostat/athom-smart-plug-v3.esp.yaml
