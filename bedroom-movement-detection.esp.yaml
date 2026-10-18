@@ -1,0 +1,87 @@
+# Use the development ESPHome runtime for the native ESPectre component.
+# Validate: uv tool run esphome config bedroom-movement-detection.esp.yaml
+# Each 500 ms mean adds a dot, left to right, then down to the next row.
+# The dots diffuse in two dimensions, decay, and share a ten-minute hue cycle.
+# Home Assistant still receives the original movement scores.
+
+substitutions:
+  friendly_name: Bedroom Movement Detection
+  name: bedroom_movement_detection
+
+packages:
+  esp32-base: !include packages/esp32-base.esp.yaml
+  esp32s3-matrix: !include packages/esp32s3-matrix.esp.yaml
+
+esphome:
+  includes:
+    - include/espectre_movement_trail.h
+  on_boot:
+    priority: -100
+    then:
+      - light.turn_on:
+          id: pcb_led
+          effect: Movement Trail
+          brightness: 100%
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: bedroom_movement::movement_trail.advance(millis());
+
+light:
+  - id: !extend pcb_led
+    # Keep score brightness and the sample fade linear at the LED output.
+    gamma_correct: 1.0
+    color_correct: [30%, 30%, 30%]
+    effects:
+      - addressable_lambda:
+          name: Movement Trail
+          update_interval: 16ms
+          lambda: |-
+            const uint32_t now = millis();
+            bedroom_movement::movement_trail.step(now);
+            const Color color = ESPHSVColor(
+                bedroom_movement::MovementTrail::hue(now),
+                bedroom_movement::MovementTrail::CHANNEL_MAX,
+                bedroom_movement::MovementTrail::CHANNEL_MAX).to_rgb();
+            for (int index = 0; index < it.size(); ++index) {
+              const uint8_t intensity = bedroom_movement::movement_trail.pixel_intensity(index);
+              it[index] = color * intensity;
+            }
+
+logger:
+  level: DEBUG
+
+wifi:
+  power_save_mode: none
+
+espectre:
+  id: espectre_hub
+  detection_algorithm: high_accuracy
+
+binary_sensor:
+  - platform: espectre
+    espectre_id: espectre_hub
+    motion:
+      name: Motion
+      id: bedroom_motion
+    calibrating:
+      name: Calibrating
+
+sensor:
+  - platform: espectre
+    espectre_id: espectre_hub
+    movement:
+      name: Movement Score
+      id: bedroom_movement_score
+      on_value:
+        - lambda: |-
+            if (!bedroom_movement::movement_trail.add_sample(x)) {
+              ESP_LOGD("movement_trail", "Movement score unavailable. Clear the trail.");
+            }
+  # Log every twentieth update per QMI axis without changing sensor publication.
+
+button:
+  - platform: espectre
+    espectre_id: espectre_hub
+    name: Recalibrate

@@ -1,0 +1,28 @@
+# All 64 pixels use the minimum nonzero cyan value: RGB (0, 1, 1).
+substitutions:
+  friendly_name: Matrix Scratch
+  name: matrix_scratch
+
+packages:
+  esp32-base: !include packages/esp32-base.esp.yaml
+  esp32s3-matrix: !include packages/esp32s3-matrix.esp.yaml
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - light.turn_on:
+          id: pcb_led
+          effect: Minimum Cyan
+          brightness: 100%
+
+light:
+  - id: !extend pcb_led
+    gamma_correct: 1.0
+    effects:
+      - addressable_lambda:
+          name: Minimum Cyan
+          update_interval: 1s
+          lambda: |-
+            constexpr uint8_t MIN_CHANNEL_VALUE = 1;
+            it.all() = Color(0, MIN_CHANNEL_VALUE, MIN_CHANNEL_VALUE);
