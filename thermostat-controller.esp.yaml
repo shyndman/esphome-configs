@@ -1,8 +1,8 @@
 .CLIMATE_PRESETS: &preset_anchor
   preset:
     - name: home
-      default_target_temperature_low: 22
-      default_target_temperature_high: 23.8
+      default_target_temperature_low: 23.3
+      default_target_temperature_high: 25.0
       mode: HEAT_COOL
       fan_mode: AUTO
     - name: eco
@@ -11,8 +11,8 @@
       mode: HEAT_COOL
       fan_mode: AUTO
     - name: sleep
-      default_target_temperature_low: 21.5
-      default_target_temperature_high: 23.8
+      default_target_temperature_low: 22.5
+      default_target_temperature_high: 24.0
       mode: HEAT_COOL
       fan_mode: AUTO
     # What's interesting about away is that it's driven by an automation based
@@ -265,6 +265,11 @@ switch:
     name: Fan Relay Switch
     internal: True
     pin: 10
+  - platform: gpio
+    id: pin_common # providing power to the thermostat head
+    name: Common Switch
+    pin: 11
+    restore_mode: ALWAYS_ON
 
 binary_sensor:
   # The computed sensors are reevaluated on every iteration of esphome's main
