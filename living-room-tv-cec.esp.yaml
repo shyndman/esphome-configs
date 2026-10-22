@@ -1,0 +1,31 @@
+substitutions:
+  friendly_name: Living Room TV CEC
+  name: living_room_tv_cec
+
+packages:
+  esp32-base: !include packages/esp32-base.esp.yaml
+  esp32s3-zero: !include packages/esp32s3-zero.esp.yaml
+
+esphome:
+  name: living-room-tv-cec
+
+external_components:
+  - source: github://Palakis/esphome-native-hdmi-cec
+    components: [hdmi_cec]
+
+# Wire HDMI pin 13 (CEC) to GPIO4 and HDMI pin 17 (ground) to GND.
+# Power the board separately over USB.
+hdmi_cec:
+  pin: GPIO4
+  address: 0xE
+  physical_address: 0x1000 # HDMI 1 on the TV; update to match the connected port.
+  osd_name: "Living Room"
+  # Passively observe all addressed and broadcast messages for initial bus verification.
+  monitor_mode: true
+  promiscuous_mode: true
+  on_message:
+    - observe_only: true
+      then:
+        - lambda: |-
+            ESP_LOGI("hdmi_cec", "[received] %s",
+                     hdmi_cec::Frame(source, destination, data).to_string().c_str());
