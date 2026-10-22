@@ -9,6 +9,13 @@ packages:
 esphome:
   name: living-room-tv-cec
 
+# Compile DEBUG logging, keeping runtime output at INFO except for CEC.
+logger:
+  level: DEBUG
+  initial_level: INFO
+  logs:
+    hdmi_cec: DEBUG
+
 external_components:
   - source: github://Palakis/esphome-native-hdmi-cec
     components: [hdmi_cec]
@@ -17,15 +24,9 @@ external_components:
 # Power the board separately over USB.
 hdmi_cec:
   pin: GPIO4
-  address: 0xE
-  physical_address: 0x1000 # HDMI 1 on the TV; update to match the connected port.
+  address: 0x4 # Playback Device 1
+  physical_address: 0x1000 # Connected directly to HDMI 1 on the TV.
   osd_name: "Living Room"
-  # Passively observe all addressed and broadcast messages for initial bus verification.
-  monitor_mode: true
+  # Participate as a playback device while logging received and outgoing CEC frames.
+  monitor_mode: false
   promiscuous_mode: true
-  on_message:
-    - observe_only: true
-      then:
-        - lambda: |-
-            ESP_LOGI("hdmi_cec", "[received] %s",
-                     hdmi_cec::Frame(source, destination, data).to_string().c_str());
