@@ -9,6 +9,26 @@ packages:
 esphome:
   name: living-room-tv-cec
 
+# Expose raw CEC transmission as a Home Assistant action.
+api:
+  actions:
+    - action: hdmi_cec_send
+      variables:
+        cec_destination: int
+        cec_data: int[]
+      then:
+        - hdmi_cec.send:
+            destination: !lambda "return static_cast<unsigned char>(cec_destination);"
+            data: !lambda |-
+              std::vector<unsigned char> vec;
+              vec.reserve(cec_data.size());
+
+              for (int i : cec_data) {
+                vec.push_back(static_cast<unsigned char>(i));
+              }
+
+              return vec;
+
 # Compile DEBUG logging, keeping runtime output at INFO except for CEC.
 logger:
   level: DEBUG
@@ -30,3 +50,37 @@ hdmi_cec:
   # Participate as a playback device while logging received and outgoing CEC frames.
   monitor_mode: false
   promiscuous_mode: true
+  on_message:
+    # Answer the TV's vendor query as Apple; handling it suppresses Feature Abort.
+    - destination: 0x4
+      opcode: 0x8C # Give Device Vendor ID
+      then:
+        - hdmi_cec.send:
+            destination: 0xF # Broadcast
+            data: [0x87, 0x00, 0x10, 0xFA] # Device Vendor ID: Apple (0x0010FA)
+    # Handling remote keys suppresses Feature Abort; CEC needs no success reply.
+    - destination: 0x4
+      opcode: 0x44 # User Control Pressed
+      then:
+        - logger.log:
+            tag: hdmi_cec
+            level: DEBUG
+            format: "Handled remote button press"
+    - destination: 0x4
+      opcode: 0x45 # User Control Released
+      then:
+        - logger.log:
+            tag: hdmi_cec
+            level: DEBUG
+            format: "Handled remote button release"
+    # Forward every received message to HA without changing command handling.
+    - observe_only: true
+      then:
+        - homeassistant.event:
+            event: esphome.hdmi_cec
+            data:
+              source: !lambda 'return source;'
+              destination: !lambda 'return destination;'
+              opcode: !lambda 'return data.size() ? data[0] : 0;'
+              raw: !lambda 'return hdmi_cec::Frame(source, destination, data).to_string(true);'
+              translated: !lambda 'return hdmi_cec::Frame(source, destination, data).to_string();'
