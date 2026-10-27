@@ -1,0 +1,151 @@
+external_components:
+  - source: github://shyndman/esphome-p4-camera@main
+    components: [p4_csi_camera]
+
+substitutions:
+  name: thermostat_headunit
+  friendly_name: Thermostat Headunit
+
+packages:
+  device_base: !include packages/device-base.esp.yaml
+  dfrobot_firebeetle2: !include packages/dfrobot-firebeetle2.esp.yaml
+  waveshare_display: !include packages/display-waveshare-5-dsi-touch-a.esp.yaml
+
+esphome:
+  includes:
+    - <algorithm>
+    - <atomic>
+    - <cmath>
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "Starting onboard microphone capture"
+      - microphone.capture: onboard_microphone
+
+globals:
+  - id: microphone_power
+    type: std::atomic<float>
+
+microphone:
+  - id: !extend onboard_microphone
+    on_data:
+      - lambda: |-
+          if (x.empty()) {
+            return;
+          }
+
+          double sum_squares = 0.0;
+          for (size_t i = 0; i < x.size(); i += sizeof(int16_t)) {
+            const auto sample = static_cast<int16_t>(
+                static_cast<uint16_t>(x[i]) |
+                (static_cast<uint16_t>(x[i + 1]) << 8));
+            sum_squares += static_cast<double>(sample) * sample;
+          }
+
+          constexpr double kFullScale = 32768.0;
+          const auto sample_count = x.size() / sizeof(int16_t);
+          const float power = sum_squares / (sample_count * kFullScale * kFullScale);
+          id(microphone_power).store(power, std::memory_order_relaxed);
+
+
+display:
+  - id: !extend panel
+    lambda: |-
+      static bool first_frame = true;
+      if (first_frame) {
+        it.fill(Color(0, 0, 0));
+        first_frame = false;
+      }
+
+      constexpr int kMeterX = 12;
+      constexpr int kMeterY = 12;
+      constexpr int kMeterWidth = 160;
+      constexpr int kMeterHeight = 12;
+      constexpr float kFloorDb = -60.0f;
+
+      it.filled_rectangle(kMeterX, kMeterY, kMeterWidth, kMeterHeight, Color(0, 0, 0));
+      const float power = id(microphone_power).load(std::memory_order_relaxed);
+      if (power > 0.0f) {
+        const float level = (10.0f * log10f(power) - kFloorDb) / -kFloorDb;
+        const int width = std::clamp(static_cast<int>(level * kMeterWidth), 0, kMeterWidth);
+        it.filled_rectangle(kMeterX, kMeterY, width, kMeterHeight, Color(255, 0, 0));
+      }
+
+i2c:
+  - id: environment_i2c
+    sda: 50
+    scl: 52
+
+uart:
+  id: radar_uart
+  rx_pin: 38
+  tx_pin: 37
+  baud_rate: 256000
+  parity: NONE
+  stop_bits: 1
+
+ld2410:
+  uart_id: radar_uart
+
+i2s_audio:
+  - id: speaker_i2s
+    i2s_lrclk_pin: 20
+    i2s_bclk_pin: 21
+
+speaker:
+  - platform: i2s_audio
+    id: panel_speaker
+    i2s_audio_id: speaker_i2s
+    dac_type: external
+    i2s_dout_pin: 22
+    channel: mono
+
+switch:
+  - platform: gpio
+    id: speaker_enable
+    name: Speaker Amplifier
+    pin: 23
+    restore_mode: ALWAYS_ON
+    on_turn_on:
+      - logger.log: "Speaker amplifier enabled"
+    on_turn_off:
+      - logger.log: "Speaker amplifier disabled"
+
+sensor:
+  - platform: aht10
+    variant: AHT20
+    i2c_id: environment_i2c
+    address: 0x38
+    temperature:
+      name: AHT20 Temperature
+    humidity:
+      name: AHT20 Humidity
+  - platform: bmp280_i2c
+    i2c_id: environment_i2c
+    address: 0x77
+    temperature:
+      name: BMP280 Temperature
+    pressure:
+      name: BMP280 Pressure
+  - platform: ld2410
+    moving_distance:
+      name: Moving Distance
+    still_distance:
+      name: Still Distance
+    detection_distance:
+      name: Detection Distance
+
+binary_sensor:
+  - platform: ld2410
+    has_target:
+      name: Radar Presence
+    has_moving_target:
+      name: Moving Target
+    has_still_target:
+      name: Still Target
+
+logger:
+  level: debug
+
+wifi:
+  output_power: 20.5dB

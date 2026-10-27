@@ -1,0 +1,38 @@
+
+esp32:
+  variant: ESP32P4
+  cpu_frequency: 360MHZ
+  flash_size: 16MB
+  engineering_sample: true
+  framework:
+    type: esp-idf
+    advanced:
+      enable_idf_experimental_features: true
+
+psram:
+  speed: 200MHz
+  mode: hex
+
+esp32_hosted:
+  variant: ESP32C6
+  reset_pin: 54
+  cmd_pin: 19
+  clk_pin: 18
+  d0_pin: 14
+  d1_pin: 15
+  d2_pin: 16
+  d3_pin: 17
+  active_high: true
+
+i2s_audio:
+  - id: microphone_i2s
+    i2s_lrclk_pin: 12
+
+microphone:
+  - platform: i2s_audio
+    id: onboard_microphone
+    i2s_audio_id: microphone_i2s
+    adc_type: external
+    i2s_din_pin: 9
+    pdm: true
+    bits_per_sample: 16bit
