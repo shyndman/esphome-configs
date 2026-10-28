@@ -26,9 +26,7 @@ ESPHome configurations for Home Assistant-connected ESP32/ESP8266 devices. Top-l
 ## Task References
 
 - **Device networking:** Read `packages/device-ip-map.esp.yaml` when adding a device or choosing an OTA target. Every device's static IP is stored as `ip_<device_name>`; add the substitution before validating or building a new entrypoint.
-- **Shared device services:** Read `packages/device-base.esp.yaml` when changing Wi-Fi, API, OTA, logging, time sync, diagnostics, or static-IP wiring.
+- **Shared device services:** Read `packages/device-base.esp.yaml` when observing Wi-Fi, API, OTA, logging, time sync, diagnostics, or static-IP wiring.
+  - For changing these things, consider whether you want a repo-wide change, or a device-specific override (almost always). For device-specific, you should change the setting, like log level for instance, in the device's specific configuration file using a declaration of the relevant section.
 
-## Tooling
-
-- Use the ESPHome CLI with the device's configured PlatformIO/ESP-IDF toolchain.
-- Use the local `.venv/` for tooling dependencies; preserve `uv run --script` execution for Python helpers that declare it.
+## 
