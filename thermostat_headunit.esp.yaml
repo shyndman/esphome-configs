@@ -1,6 +1,18 @@
 external_components:
   - source: github://shyndman/esphome-p4-camera@main
     components: [p4_csi_camera]
+  - source:
+      type: local
+      path: components
+    components: [ui_runtime]
+
+# Native LVGL slider and memory experiment using the patched local ESPHome checkout.
+# panel, panel_touch, and headunit_lvgl are hardcoded in components/ui_runtime.
+# While held, only headunit_ui, panel, panel_touch, and headunit_lvgl are dispatched.
+# Other callbacks stay queued until release; background tasks keep running.
+# Validate: PYTHONPATH=/home/shyndman/dev/github.com/esphome esphome config thermostat_headunit.esp.yaml
+ui_runtime:
+  id: headunit_ui
 
 substitutions:
   name: thermostat_headunit
@@ -12,64 +24,25 @@ packages:
   waveshare_display: !include packages/display-waveshare-5-dsi-touch-a.esp.yaml
 
 esphome:
-  includes:
-    - <algorithm>
-    - <atomic>
-    - <cmath>
   on_boot:
     priority: -100
     then:
       - logger.log: "Starting onboard microphone capture"
       - microphone.capture: onboard_microphone
 
-globals:
-  - id: microphone_power
-    type: std::atomic<float>
-
-microphone:
-  - id: !extend onboard_microphone
-    on_data:
-      - lambda: |-
-          if (x.empty()) {
-            return;
-          }
-
-          double sum_squares = 0.0;
-          for (size_t i = 0; i < x.size(); i += sizeof(int16_t)) {
-            const auto sample = static_cast<int16_t>(
-                static_cast<uint16_t>(x[i]) |
-                (static_cast<uint16_t>(x[i + 1]) << 8));
-            sum_squares += static_cast<double>(sample) * sample;
-          }
-
-          constexpr double kFullScale = 32768.0;
-          const auto sample_count = x.size() / sizeof(int16_t);
-          const float power = sum_squares / (sample_count * kFullScale * kFullScale);
-          id(microphone_power).store(power, std::memory_order_relaxed);
-
-
 display:
   - id: !extend panel
-    lambda: |-
-      static bool first_frame = true;
-      if (first_frame) {
-        it.fill(Color(0, 0, 0));
-        first_frame = false;
-      }
+    update_interval: never
 
-      constexpr int kMeterX = 12;
-      constexpr int kMeterY = 12;
-      constexpr int kMeterWidth = 160;
-      constexpr int kMeterHeight = 12;
-      constexpr float kFloorDb = -60.0f;
-
-      it.filled_rectangle(kMeterX, kMeterY, kMeterWidth, kMeterHeight, Color(0, 0, 0));
-      const float power = id(microphone_power).load(std::memory_order_relaxed);
-      if (power > 0.0f) {
-        const float level = (10.0f * log10f(power) - kFloorDb) / -kFloorDb;
-        const int width = std::clamp(static_cast<int>(level * kMeterWidth), 0, kMeterWidth);
-        it.filled_rectangle(kMeterX, kMeterY, width, kMeterHeight, Color(255, 0, 0));
-      }
+# Full-resolution RGB565 LVGL draw buffer: 720 * 1280 * 2 = 1,843,200 bytes.
+# ui_runtime logs internal RAM and PSRAM free/minimum/largest-block sizes every 10s.
+lvgl:
+  id: headunit_lvgl
+  displays: panel
+  touchscreens: panel_touch
+  buffer_size: 100%
+  default_font: montserrat_32
+  widgets: []
 
 i2c:
   - id: environment_i2c
