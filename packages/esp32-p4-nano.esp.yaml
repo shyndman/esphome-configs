@@ -1,0 +1,98 @@
+esp32:
+  variant: ESP32P4
+  cpu_frequency: 360MHZ
+  flash_size: 16MB
+  engineering_sample: true
+  framework:
+    type: esp-idf
+    advanced:
+      enable_idf_experimental_features: true
+
+psram:
+  speed: 200MHz
+  mode: hex
+
+# GPIOs 39-48 (VDDPST_5) and the microSD slot on the Waveshare ESP32-P4-NANO
+# are powered by internal LDO channel 4 (ESP_LDO_VO4). Without enabling it at
+# 3.3V, GPIOs 39-48 output ~1.1V instead of 3.3V logic levels.
+esp_ldo:
+  - id: vddpst5_ldo
+    channel: 4
+    voltage: passthrough
+
+esp32_hosted:
+  variant: ESP32C6
+  reset_pin: 54
+  cmd_pin: 19
+  clk_pin: 18
+  d0_pin: 14
+  d1_pin: 15
+  d2_pin: 16
+  d3_pin: 17
+  active_high: true
+
+network:
+  priority:
+    - ethernet
+    - wifi
+
+ethernet:
+  type: IP101
+  mdc_pin: 31
+  mdio_pin: 52
+  phy_addr: 1
+  power_pin: 51
+  clk:
+    mode: CLK_EXT_IN
+    pin: 50
+
+i2c:
+  - id: internal_i2c
+    sda: 7
+    scl: 8
+    frequency: 400kHz
+
+i2s_audio:
+  - id: onboard_i2s_audio
+    i2s_mclk_pin: 13
+    i2s_bclk_pin: 12
+    i2s_lrclk_pin: 10
+
+audio_dac:
+  - platform: es8311
+    id: onboard_es8311
+    i2c_id: internal_i2c
+    address: 0x18
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    use_mclk: true
+    use_microphone: true
+
+speaker:
+  - platform: i2s_audio
+    id: onboard_speaker
+    i2s_audio_id: onboard_i2s_audio
+    audio_dac: onboard_es8311
+    dac_type: external
+    i2s_dout_pin: 9
+    channel: mono
+    sample_rate: 48000
+    bits_per_sample: 16bit
+
+microphone:
+  - platform: i2s_audio
+    id: onboard_microphone
+    i2s_audio_id: onboard_i2s_audio
+    adc_type: external
+    i2s_din_pin: 11
+    pdm: false
+    channel: left
+    sample_rate: 48000
+    bits_per_sample: 16bit
+
+switch:
+  - platform: gpio
+    id: onboard_speaker_enable
+    name: Speaker Amplifier
+    pin: 53
+    restore_mode: ALWAYS_ON
