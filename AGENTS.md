@@ -2,6 +2,9 @@
 
 ESPHome configurations for Home Assistant-connected ESP32/ESP8266 devices. Top-level `*.esp.yaml` files are deployable entrypoints; `packages/` holds shared configuration.
 
+esp-idf source: ~/dev/github.com/esp-idf
+esphome source: ~/dev/github.com/esphome 
+
 ## Validation & Deployment
 
 - After changing a config, run `esphome config <device>.esp.yaml`.
