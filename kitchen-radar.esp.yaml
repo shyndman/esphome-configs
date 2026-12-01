@@ -4,5 +4,147 @@ substitutions:
 
 packages:
   esp32-base: !include packages/esp32-base.esp.yaml
-  supermini: !include packages/esp32c3-supermini.esp.yaml
-  mm-wave-presence: !include packages/mm-wave-presence-compact.esp.yaml
+  esp32s3-zero: !include packages/esp32s3-zero.esp.yaml
+
+esphome:
+  # Use a list to replace the board package's single boot automation.
+  on_boot:
+    - priority: 600
+      then:
+        - logger.log:
+            tag: kitchen_radar
+            format: "Starting dim purple PCB LED breathing effect"
+        - light.turn_on:
+            id: pcb_led
+            brightness: 1%
+            red: 70%
+            green: 0%
+            blue: 100%
+            effect: Breathe
+
+light:
+  - id: !extend pcb_led
+    # Keep low brightness levels visible on the 8-bit LED.
+    gamma_correct: 1.0
+    effects:
+      - pulse:
+          name: Breathe
+          transition_length: 2s
+          update_interval: 2s
+          min_brightness: 1%
+          max_brightness: 8%
+
+# TinyUSB UAC owns the ESP32-S3's single USB PHY, so keep serial logging off USB.
+logger:
+  hardware_uart: UART0
+
+uart:
+  id: radar_uart
+  tx_pin: 1
+  rx_pin: 2
+  baud_rate: 256000
+  parity: NONE
+  stop_bits: 1
+
+ld2410:
+  uart_id: radar_uart
+
+binary_sensor:
+  - platform: ld2410
+    has_target:
+      name: Presence
+    has_moving_target:
+      name: Moving Target
+    has_still_target:
+      name: Still Target
+  - platform: uac_mic
+    host_active:
+      name: Microphone Host Active
+
+sensor:
+  - platform: ld2410
+    moving_distance:
+      name: Moving Distance
+    still_distance:
+      name: Still Distance
+    moving_energy:
+      name: Moving Energy
+    still_energy:
+      name: Still Energy
+    detection_distance:
+      name: Detection Distance
+  - platform: uac_mic
+    rms:
+      name: Microphone RMS Level
+    peak:
+      name: Microphone Peak Level
+
+text_sensor:
+  - platform: ld2410
+    version:
+      name: LD2410 Firmware
+    mac_address:
+      name: LD2410 MAC
+
+number:
+  - platform: ld2410
+    timeout:
+      name: Presence Timeout
+    max_move_distance_gate:
+      name: Max Move Distance Gate
+    max_still_distance_gate:
+      name: Max Still Distance Gate
+  - platform: uac_mic
+    gain:
+      name: Microphone Gain
+
+switch:
+  - platform: ld2410
+    engineering_mode:
+      name: Engineering Mode
+    bluetooth:
+      name: Bluetooth
+  - platform: uac_mic
+    mute:
+      name: Microphone Mute
+
+button:
+  - platform: ld2410
+    restart:
+      name: Restart Radar
+    factory_reset:
+      name: Factory Reset Radar
+    query_params:
+      name: Query Radar Params
+
+external_components:
+  - source:
+      type: local
+      path: external_components/uac_mic/components
+    components: [uac_mic]
+
+i2s_audio:
+  - id: kitchen_mic_i2s
+    i2s_bclk_pin: 5
+    i2s_lrclk_pin: 4
+
+microphone:
+  - platform: i2s_audio
+    id: kitchen_microphone
+    i2s_audio_id: kitchen_mic_i2s
+    adc_type: external
+    i2s_din_pin: 6
+    pdm: false
+    channel: left
+    sample_rate: 48000
+    bits_per_sample: 32bit
+    correct_dc_offset: true
+
+uac_mic:
+  microphone:
+    microphone: kitchen_microphone
+    bits_per_sample: 16
+    channels: [0]
+    gain_factor: 1
+  product: "Kitchen Microphone"
+  serial_number: "kitchen-radar-mic"
