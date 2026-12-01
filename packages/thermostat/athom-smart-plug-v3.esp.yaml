@@ -4,28 +4,6 @@ esphome:
     board_build.mcu: esp32c3
     board_build.variant: esp32c3
     board_build.flash_mode: dio
-  # on_boot:
-  #   - priority: 600
-  #     then:
-  #       - select.set_index:
-  #           id: power_mode
-  #           index: !lambda |-
-  #                   return id(restore_mode)-1;
-  #       - lambda: |-
-  #             switch(id(restore_mode))
-  #             {
-  #             case 1:{
-  #                     id(relay).turn_off();
-  #                     break;
-  #                           }
-  #             case 2:{
-  #                     id(relay).turn_on();
-  #                     break;
-  #                           }
-  #             default:{
-  #                     break;
-  #                           }
-  #             }
 
 esp32:
   board: esp32-c3-devkitm-1
@@ -144,7 +122,7 @@ sensor:
       name: "Current"
       icon: mdi:current-ac
       filters:
-        - throttle_average: 10s
+        - throttle_average: 4s
         - lambda: if (x < 0.060) return 0.0; else return x; # For the chip will report less than 3w power when no load is connected
       on_value_range:
         - above: 15.0
@@ -155,14 +133,14 @@ sensor:
       name: "Voltage"
       icon: mdi:sine-wave
       filters:
-        - throttle_average: 10s
+        - throttle_average: 4s
 
     power:
       name: "Power"
       id: power_sensor
       icon: mdi:power
       filters:
-        - throttle_average: 10s
+        - throttle_average: 4s
         - lambda: if (x < 3.0) return 0.0; else return x; # For the chip will report less than 3w power when no load is connected
 
     energy:
@@ -171,7 +149,7 @@ sensor:
       icon: mdi:lightning-bolt
       unit_of_measurement: kWh
       filters:
-        - throttle: 10s
+        - throttle: 4s
         # Multiplication factor from W to kW is 0.001
         - multiply: 0.001
       on_value:
@@ -187,19 +165,19 @@ sensor:
       name: "Apparent Power"
       icon: mdi:power
       filters:
-        - throttle_average: 10s
+        - throttle_average: 4s
 
     reactive_power:
       name: "Reactive Power"
       icon: mdi:flash
       filters:
-        - throttle_average: 10s
+        - throttle_average: 4s
 
     power_factor:
       name: "Power Factor"
       icon: mdi:percent-outline
       filters:
-        - throttle_average: 10s
+        - throttle_average: 4s
 
   - platform: template
     name: "Total Energy"
@@ -211,7 +189,7 @@ sensor:
     accuracy_decimals: 3
     lambda: |-
       return id(total_energy);
-    update_interval: 10s
+    update_interval: 4s
 
   - platform: total_daily_energy
     name: "Total Daily Energy"
