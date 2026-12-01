@@ -1,0 +1,292 @@
+substitutions:
+  name: office_matrix
+  friendly_name: Office Matrix
+
+packages:
+  device_base: !include packages/device-base.esp.yaml
+  esp32_p4_nano: !include packages/esp32-p4-nano.esp.yaml
+
+external_components:
+  - source:
+      type: local
+      path: external_components/hub75/components
+    components: [hub75]
+
+esphome:
+  includes:
+    - <soc/parl_io_struct.h>
+    - <soc/axi_dma_struct.h>
+    - <soc/gpio_struct.h>
+    - <soc/io_mux_struct.h>
+    - <soc/pmu_struct.h>
+    - <soc/hp_sys_clkrst_struct.h>
+    - <soc/ext_mem_defs.h>
+    - office-matrix-diag.h
+  on_boot:
+    priority: -100
+    then:
+      - lambda: office_matrix_diag::pulse_probe.setup();
+      - logger.log:
+          level: INFO
+          tag: matrix_comparison
+          format: 'Rightmost scene tile (panel 4) repeated on all four panels'
+
+logger:
+  level: DEBUG
+  logs:
+    ParlioDma: DEBUG
+    HUB75: DEBUG
+    hub75: DEBUG
+    parlio: DEBUG
+
+debug:
+  update_interval: 10s
+
+esp32:
+  framework:
+    type: esp-idf
+    log_level: INFO
+    components:
+      - name: esphome/esp-hub75
+        source: https://github.com/cosmicDustOfLightLength/esp-hub75.git
+        ref: fe0d26309cfd75616ac40201cca091445bf84501
+        path: components/hub75
+
+ethernet: !remove
+
+network:
+  priority: !remove
+
+sensor:
+  - platform: internal_temperature
+    id: esp_internal_temp
+    name: 'Internal Temperature'
+    update_interval: 10s
+
+  - platform: debug
+    free:
+      name: 'Heap Free'
+      device_class: data_size
+    block:
+      name: 'Heap Max Block'
+      device_class: data_size
+    min_free:
+      name: 'Heap Min Free'
+      device_class: data_size
+    fragmentation:
+      name: 'Heap Fragmentation'
+      device_class: data_size
+    psram:
+      name: 'Free PSRAM'
+      device_class: data_size
+    cpu_frequency:
+      name: 'CPU Frequency'
+      device_class: frequency
+
+
+# Hold the onboard IP101GRI Ethernet PHY in hardware reset (RESET_N = LOW)
+# so it tristates its RMII output pins (including GPIO32 / RXER).
+output:
+  - platform: gpio
+    id: ethernet_phy_reset_n
+    pin: 51
+    inverted: false
+
+image:
+  - platform: file
+    file: office-matrix-scene/full-scene-panel-1.png
+    id: scene_panel_1
+    type: RGB
+  - platform: file
+    file: office-matrix-scene/full-scene-panel-2.png
+    id: scene_panel_2
+    type: RGB
+  - platform: file
+    file: office-matrix-scene/full-scene-panel-3.png
+    id: scene_panel_3
+    type: RGB
+  - platform: file
+    file: office-matrix-scene/full-scene-panel-4.png
+    id: scene_panel_4
+    type: RGB
+
+color:
+  - id: greenColor
+    red: 0
+    green: 1.0
+    blue: 0
+  - id: cyanColor
+    red: 0
+    green: 1.0
+    blue: 1.0
+
+# P2.5 SMD LED Module (P2.5HE32V3): 320x160mm, 128x64 pixels (1/32 scan)
+display:
+  - platform: hub75
+    id: matrix_display
+    panel_width: 128
+    panel_height: 64
+    layout_cols: 4
+    layout_rows: 1
+    clock_speed: 20MHZ
+    min_refresh_rate: 80
+    double_buffer: true
+    brightness: 80
+    r1_pin: 20
+    g1_pin: 21
+    b1_pin: 22
+    r2_pin: 23
+    g2_pin: 36
+    b2_pin: 33
+    a_pin: 2
+    b_pin: 3
+    c_pin: 4
+    d_pin: 5
+    e_pin: 45
+    lat_pin: 46
+    oe_pin: 48
+    clk_pin: 47
+    auto_clear_enabled: false
+    update_interval: never
+    lambda: |-
+      it.image(0, 0, id(scene_panel_4));
+      it.image(128, 0, id(scene_panel_4));
+      it.image(256, 0, id(scene_panel_4));
+      it.image(384, 0, id(scene_panel_4));
+
+script:
+  - id: matrix_tx_rearm
+    mode: single
+    then:
+      - lambda: office_matrix_diag::pulse_probe.rearm_tx();
+      # One DMA frame is about 14ms; allow a full frame before measuring.
+      - delay: 20ms
+      - lambda: office_matrix_diag::pulse_probe.finish_rearm();
+
+interval:
+  - interval: 1s
+    then:
+      - component.update: matrix_display
+  - interval: 10s
+    then:
+      - lambda: |-
+          struct DmaDesc {
+            uint32_t dw0;
+            uint16_t *buffer;
+            DmaDesc *next;
+          };
+
+          const uint32_t int_raw = PARL_IO.int_raw.val;
+          const uint32_t fifo_empty_raw = PARL_IO.int_raw.tx_fifo_rempty_int_raw;
+          const uint32_t tx_eof_raw = PARL_IO.int_raw.tx_eof_int_raw;
+          const uint32_t tx_ready = PARL_IO.st.tx_ready;
+
+          const uint32_t rd_bit_cnt_0 = PARL_IO.tx_st0.tx_fifo_rd_bit_cnt;
+          const uint32_t tx_cnt_0 = PARL_IO.tx_st0.tx_cnt;
+          delayMicroseconds(50);
+          const uint32_t rd_bit_cnt_1 = PARL_IO.tx_st0.tx_fifo_rd_bit_cnt;
+          const uint32_t tx_cnt_1 = PARL_IO.tx_st0.tx_cnt;
+
+          const uint32_t dma_park = AXI_DMA.out[0].conf.out_link1.outlink_park_chn;
+          const uint32_t dma_state = AXI_DMA.out[0].conf.out_state.out_state_chn;
+          const uint32_t dma_dscr_state = AXI_DMA.out[0].conf.out_state.out_dscr_state_chn;
+          const uint32_t dma_dscr = AXI_DMA.out[0].conf.out_dscr.val;
+          const uint32_t dma_int_raw = AXI_DMA.out[0].intr.raw.val;
+          const uint32_t dma_fifo = AXI_DMA.out[0].conf.outfifo_status.val;
+
+          uint32_t ring_nodes = 0;
+          uint32_t active_words = 0;
+          uint32_t rgb_words = 0;
+          uint32_t lat_words = 0;
+          uint32_t clk_words = 0;
+          uint32_t row_mask = 0;
+          // IDF writes descriptors through the uncached alias. Never read their
+          // cached aliases here: a stale buffer pointer can point at unrelated data.
+          constexpr uintptr_t DMA_UNCACHED_OFFSET = SOC_NON_CACHEABLE_OFFSET;
+          constexpr uint32_t MAX_RING_NODES = 1024;
+          uint32_t ring_bytes = 0;
+          const DmaDesc *head = reinterpret_cast<const DmaDesc *>(dma_dscr);
+          const DmaDesc *cur = head;
+          while (cur != nullptr && ring_nodes < MAX_RING_NODES) {
+            const auto *live = reinterpret_cast<const volatile DmaDesc *>(
+                reinterpret_cast<uintptr_t>(cur) + DMA_UNCACHED_OFFSET);
+            const uint32_t len_bytes = (live->dw0 >> 12) & 0xFFF;
+            ring_bytes += len_bytes;
+            if (live->buffer != nullptr) {
+              const uintptr_t buffer_address = reinterpret_cast<uintptr_t>(live->buffer);
+              const auto *data = reinterpret_cast<const volatile uint16_t *>(
+                  (buffer_address + 1U) / 2U * 2U + DMA_UNCACHED_OFFSET);
+              // Descriptors contain up to 4095 bytes, not an integral number of
+              // words. Count each word at its even starting address, including
+              // a word whose second byte is in the next contiguous descriptor.
+              const uint32_t first_byte = buffer_address & 1U;
+              for (uint32_t offset = first_byte; offset < len_bytes; offset += sizeof(uint16_t)) {
+                const uint16_t w = data[(offset - first_byte) / sizeof(uint16_t)];
+                if ((w & 0x0100) == 0) active_words++;
+                if ((w & 0x003F) != 0) rgb_words++;
+                if ((w & 0x0200) != 0) lat_words++;
+                if ((w & 0x8000) != 0) clk_words++;
+                row_mask |= (1U << ((w >> 10) & 0x1F));
+              }
+            }
+            ring_nodes++;
+            cur = live->next;
+            if (cur == head) break;
+          }
+
+          // 32 rows x 8 bitplanes: one latch and 512 clocked words per plane.
+          constexpr uint32_t EXPECTED_LATCH_WORDS = 32 * 8;
+          constexpr uint32_t EXPECTED_CLOCK_WORDS = EXPECTED_LATCH_WORDS * 512;
+          if (cur != head || lat_words != EXPECTED_LATCH_WORDS ||
+              clk_words != EXPECTED_CLOCK_WORDS || rgb_words > EXPECTED_CLOCK_WORDS) {
+            ESP_LOGW("matrix_diag", "Invalid DMA stream: closed=%d bytes=%" PRIu32
+                     " lat=%" PRIu32 "/%" PRIu32 " clk=%" PRIu32 "/%" PRIu32 " rgb=%" PRIu32,
+                     cur == head, ring_bytes, lat_words, EXPECTED_LATCH_WORDS,
+                     clk_words, EXPECTED_CLOCK_WORDS, rgb_words);
+          }
+
+          uint32_t gpio45_48_in_mask = 0;
+          for (int s = 0; s < 64; s++) {
+            const uint32_t in1 = GPIO.in1.in1_data_next;
+            gpio45_48_in_mask |= ((in1 >> (45 - 32)) & 0xF);
+          }
+
+          const uint32_t ldo4_cfg = PMU.ext_ldo[4].pmu_ext_ldo.val;
+          const uint32_t ldo4_ana = PMU.ext_ldo[4].pmu_ext_ldo_ana.val;
+          const uint32_t gpio_en0 = GPIO.enable.enable_data;
+          const uint32_t gpio_en1 = GPIO.enable1.enable1_data;
+          const uint32_t out_sel_46 = GPIO.func_out_sel_cfg[46].val;
+          const uint32_t out_sel_47 = GPIO.func_out_sel_cfg[47].val;
+          const uint32_t out_sel_48 = GPIO.func_out_sel_cfg[48].val;
+          const uint32_t iomux_47 = IO_MUX.gpio[47].val;
+          const uint32_t iomux_48 = IO_MUX.gpio[48].val;
+          const uint32_t tx_genrl = PARL_IO.tx_genrl_cfg.val;
+          const uint32_t tx_start = PARL_IO.tx_start_cfg.val;
+          const uint32_t tx_data = PARL_IO.tx_data_cfg.val;
+          const uint32_t clk118 = HP_SYS_CLKRST.peri_clk_ctrl118.val;
+
+          ESP_LOGI("matrix_diag",
+                   "PARLIO: int=0x%08" PRIx32 " (rempty=%" PRIu32 " eof=%" PRIu32 ") rdy=%" PRIu32
+                   " bit=%" PRIu32 "->%" PRIu32 " cnt=%" PRIu32 "->%" PRIu32
+                   " genrl=0x%08" PRIx32 " start=0x%08" PRIx32 " data=0x%08" PRIx32 " clk118=0x%08" PRIx32
+                   " | dma0 park=%" PRIu32 " st=%" PRIu32 "/%" PRIu32 " dscr=0x%08" PRIx32 " int=0x%08" PRIx32
+                   " | nodes=%" PRIu32 " oe0=%" PRIu32 " rgb=%" PRIu32 " lat=%" PRIu32 " clk=%" PRIu32 " rows=0x%08" PRIx32
+                   " | ldo4=0x%08" PRIx32 "/0x%08" PRIx32 " en=0x%08" PRIx32 "/0x%08" PRIx32
+                   " sel46_48=0x%" PRIx32 "/0x%" PRIx32 "/0x%" PRIx32 " mux47_48=0x%" PRIx32 "/0x%" PRIx32
+                   " in45_48=0x%" PRIx32,
+                   int_raw, fifo_empty_raw, tx_eof_raw, tx_ready,
+                   rd_bit_cnt_0, rd_bit_cnt_1, tx_cnt_0, tx_cnt_1,
+                   tx_genrl, tx_start, tx_data, clk118,
+                   dma_park, dma_state, dma_dscr_state, dma_dscr, dma_int_raw,
+                   ring_nodes, active_words, rgb_words, lat_words, clk_words, row_mask,
+                   ldo4_cfg, ldo4_ana, gpio_en0, gpio_en1,
+                   out_sel_46, out_sel_47, out_sel_48, iomux_47, iomux_48,
+                   gpio45_48_in_mask);
+
+          const office_matrix_diag::DmaSnapshot dma_snapshot{
+              ring_nodes, ring_bytes, active_words, rgb_words, lat_words, clk_words,
+              dma_dscr, dma_fifo, dma_park != 0,
+              rd_bit_cnt_0 != rd_bit_cnt_1 || tx_cnt_0 != tx_cnt_1, tx_ready != 0};
+          if (office_matrix_diag::pulse_probe.sample(dma_snapshot)) {
+            id(matrix_tx_rearm).execute();
+          }
