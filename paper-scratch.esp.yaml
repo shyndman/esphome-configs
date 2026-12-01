@@ -7,71 +7,87 @@ substitutions:
 packages:
   esp32-base: !include packages/esp32-base.esp.yaml
 
-external_components:
-  - source: github://shyndman/personal-esphome-components/
-    components: [epaper_spi]
-
 esp32:
+  board: esp32dev
   framework:
     type: esp-idf
 
 logger:
-  level: DEBUG
+  level: VERBOSE
+  logs:
+    wifi: INFO
+    api: INFO
+    mdns: INFO
+    sensor: INFO
+    text_sensor: INFO
 
 esphome:
   platformio_options:
-    build_unflags: -Werror=all
     upload_speed: 921600
 
 font:
-  - file: "gfonts://Inter@700"
-    id: font1
-    size: 24
+  - file: "gfonts://Inter@800"
+    id: font_title
+    size: 40
 
 spi:
-  clk_pin: GPIO18
-  mosi_pin: GPIO23
+  clk_pin: 18
+  mosi_pin: 23
 
 display:
   - platform: epaper_spi
-    id: my_display
-    model: spectra-e6        # reuses the existing Spectra-6 driver class
+    id: epaper_display
+    model: Spectra-E6
     dimensions:
       width: 400
       height: 600
-    cs_pin: GPIO27
-    dc_pin: GPIO14
+    cs_pin: 27
+    dc_pin: 14
+    reset_pin: 12
     busy_pin:
-      number: GPIO13
+      number: 13
       inverted: true
       mode:
         input: true
         pullup: true
-    reset_pin: GPIO12
-    show_test_card: true
-      # inverted: true
-    # rotation: 90°                   # optional: rotate to taste
     update_interval: 30s
-    # lambda: |-
-    #   // Set font color (Black)
-    #   it.print(10, 10, id(font1), "Seeed EE04 + GDEP040E01");
-    #   it.print(10, 40, id(font1), "ESPHome Config");
+    lambda: |-
+      const auto color_yellow = Color(255, 255, 0);
+      const auto color_red = Color(255, 0, 0);
+      const auto color_green = Color(0, 255, 0);
+      const auto color_blue = Color(0, 0, 255);
+      const auto color_black = Color::BLACK;
+      const auto color_white = Color::WHITE;
 
-    #   // Example of using colors (ACeP supports 7 colors)
-    #   // Colors: BLACK, WHITE, GREEN, BLUE, RED, YELLOW, ORANGE
-    #   it.line(10, 70, 390, 70, Color(255, 0, 0)); // Red Line
-    init_sequence:
-      - delay 30ms
-      - [0xAA, 0x49, 0x55, 0x20, 0x08, 0x09, 0x18]
-      - [0x01, 0x3F]
-      - [0x00, 0x5F, 0x69]
-      - [0x05, 0x40, 0x1F, 0x1F, 0x2C]
-      - [0x08, 0x6F, 0x1F, 0x1F, 0x22]
-      - [0x06, 0x6F, 0x1F, 0x17, 0x17]
-      - [0x03, 0x00, 0x54, 0x00, 0x44]
-      - [0x60, 0x02, 0x00]
-      - [0x30, 0x08]
-      - [0x50, 0x3F]
-      - [0x61, 0x01, 0x90, 0x02, 0x58]
-      - [0xE3, 0x2F]
-      - [0x84, 0x01]
+      const int screen_w = it.get_width();
+      const int screen_h = it.get_height();
+      const int band_h = screen_h / 6;
+
+      const Color band_colors[6] = {
+          color_yellow, color_red, color_green, color_blue, color_black, color_white,
+      };
+
+      for (int i = 0; i < 6; ++i) {
+        const int y = i * band_h;
+        const int h = (i == 5) ? (screen_h - y) : band_h;
+        it.filled_rectangle(0, y, screen_w, h, band_colors[i]);
+      }
+
+      const int white_band_y = 5 * band_h;
+      const int white_band_h = screen_h - white_band_y;
+      const int text_y = white_band_y + (white_band_h / 2);
+
+      it.print(36, text_y, id(font_title), color_black, TextAlign::CENTER_LEFT, "PAPER");
+
+      const char *letters[5] = {"C", "O", "L", "O", "R"};
+      const Color letter_colors[5] = {
+          color_red, color_yellow, color_green, color_yellow, color_blue,
+      };
+
+      int x = 205;
+      for (int i = 0; i < 5; ++i) {
+        it.print(x, text_y, id(font_title), letter_colors[i], TextAlign::CENTER_LEFT, letters[i]);
+        int x1 = 0, y1 = 0, w = 0, h = 0;
+        it.get_text_bounds(0, 0, letters[i], id(font_title), TextAlign::TOP_LEFT, &x1, &y1, &w, &h);
+        x += w + 2;
+      }
