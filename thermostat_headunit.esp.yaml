@@ -6,7 +6,7 @@ external_components:
       path: components
     components: [ui_runtime]
 
-# Native LVGL slider and memory experiment using the patched local ESPHome checkout.
+# Native LVGL slider, continuous animation, and system-monitor FPS experiment.
 # panel, panel_touch, and headunit_lvgl are hardcoded in components/ui_runtime.
 # While held, only headunit_ui, panel, panel_touch, and headunit_lvgl are dispatched.
 # Other callbacks stay queued until release; background tasks keep running.
@@ -27,8 +27,27 @@ esphome:
   on_boot:
     priority: -100
     then:
+      - logger.log: "Starting notification strip boot sparkle"
+      - light.turn_on:
+          id: notification_strip
+          effect: Boot Sparkle
       - logger.log: "Starting onboard microphone capture"
       - microphone.capture: onboard_microphone
+
+# Thermostat notification strip: 39 WS2812 pixels, native GRB ordering.
+# Boot Sparkle uses ESPHome's native random twinkle rather than a custom animation loop.
+# Starts at boot and remains active until changed through the light controls.
+light:
+  - platform: esp32_rmt_led_strip
+    id: notification_strip
+    name: Notification Strip
+    pin: 49
+    num_leds: 39
+    chipset: ws2812
+    channel_colors: GRB
+    effects:
+      - addressable_random_twinkle:
+          name: Boot Sparkle
 
 display:
   - id: !extend panel
@@ -41,6 +60,8 @@ lvgl:
   displays: panel
   touchscreens: panel_touch
   buffer_size: 100%
+  # Integer-millisecond refresh target: approximately 60 FPS (62.5 Hz).
+  refresh_interval: 16ms
   default_font: montserrat_32
   widgets: []
 
