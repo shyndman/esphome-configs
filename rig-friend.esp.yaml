@@ -104,7 +104,7 @@ display:
       offset_height: 0
       pad_width: 24
       pad_height: 0
-    rotation: 90°
+    rotation: 270°
     color_order: bgr
     invert_colors: false
     update_interval: 1s
