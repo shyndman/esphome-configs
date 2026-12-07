@@ -29,7 +29,7 @@ esphome:
       - logger.log:
           level: INFO
           tag: matrix_comparison
-          format: 'Rightmost scene tile (panel 4) repeated on all four panels'
+          format: '2x2 TOP_RIGHT_DOWN (256x128): rightmost scene tile (panel 4) repeated on all four quadrants'
 
 logger:
   level: DEBUG
@@ -126,8 +126,9 @@ display:
     id: matrix_display
     panel_width: 128
     panel_height: 64
-    layout_cols: 4
-    layout_rows: 1
+    layout_cols: 2
+    layout_rows: 2
+    layout: TOP_RIGHT_DOWN
     clock_speed: 20MHZ
     min_refresh_rate: 80
     double_buffer: true
@@ -151,8 +152,8 @@ display:
     lambda: |-
       it.image(0, 0, id(scene_panel_4));
       it.image(128, 0, id(scene_panel_4));
-      it.image(256, 0, id(scene_panel_4));
-      it.image(384, 0, id(scene_panel_4));
+      it.image(0, 64, id(scene_panel_4));
+      it.image(128, 64, id(scene_panel_4));
 
 script:
   - id: matrix_tx_rearm
