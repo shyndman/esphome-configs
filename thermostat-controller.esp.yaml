@@ -40,10 +40,16 @@ packages:
 
 esphome:
   on_boot:
+    # Run after NVS-backed globals and climate_control's MEMORY state have been
+    # restored during HARDWARE/DATA setup, so the boot log and initial sensor
+    # publish reflect persisted flash state.
     priority: -100
     then:
       - script.execute: refresh_temperature_source
       - lambda: |-
+          // ambient_temperature_offset_tenths stores the offset in tenths of °C
+          // and reserves INT32_MAX (2147483647) as an "uncalibrated" sentinel so
+          // the offset and its calibration flag persist atomically as one int.
           static constexpr int UNCALIBRATED_OFFSET_TENTHS = 2147483647;
           const bool calibrated = id(ambient_temperature_offset_tenths) != UNCALIBRATED_OFFSET_TENTHS;
 
