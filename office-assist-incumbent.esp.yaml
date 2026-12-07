@@ -1,0 +1,7 @@
+substitutions:
+  friendly_name: Office Assist Incumbent
+  name: office_assist_incumbent
+
+packages:
+  esp32-base: !include packages/esp32-base.esp.yaml
+  onju-voice: !include packages/onju-voice.esp.yaml

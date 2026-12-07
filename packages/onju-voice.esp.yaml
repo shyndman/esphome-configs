@@ -1,0 +1,251 @@
+# Onju Voice v3 (Google Nest Mini 2nd gen drop-in ESP32-S3 PCB)
+# Pair with packages/esp32-base.esp.yaml in a device entrypoint.
+#
+# Hardware:
+# - ESP32-S3R8 (16MB QSPI flash, 8MB Octal PSRAM)
+# - Dual SPH0645LM4H-B I2S MEMS mics (DIN=17, BCLK=18, LRCLK=13)
+# - MAX98357A mono 3W Class-D amp (DOUT=12, SD_MODE/EN=21, shared I2S bus)
+# - 6x SK6812 RGB LEDs (pin 11, GRB)
+# - 3x capacitive touch pads (Left=2, Center=3, Right=4)
+# - Nest Mini 2nd gen physical mute switch via J1 ribbon (pin 38, pull-up)
+
+substitutions:
+  onju_i2s_bus_id: onju_i2s_duplex_bus
+  onju_mic_id: onju_mic
+  onju_speaker_enable_id: onju_speaker_enable
+  onju_speaker_hw_id: onju_speaker_hw
+  onju_mixer_id: onju_mixer
+  onju_media_mixer_input_id: onju_media_mixer_input
+  onju_announcement_mixer_input_id: onju_announcement_mixer_input
+  onju_media_resampler_id: onju_media_resampler
+  onju_announcement_resampler_id: onju_announcement_resampler
+  onju_sendspin_hub_id: onju_sendspin_hub
+  onju_sendspin_media_source_id: onju_sendspin_media_source
+  onju_http_media_source_id: onju_http_media_source
+  onju_http_announcement_source_id: onju_http_announcement_source
+  onju_media_player_id: onju_media_player
+  onju_mic_stream_switch_id: onju_mic_stream_switch
+  onju_leds_id: onju_leds
+  onju_sample_rate: "48000"
+  onju_volume_initial: "30%"
+  onju_sendspin_unpaired_access: "true"
+  onju_touch_setup_mode: "false"
+  onju_touch_threshold_left: "40000"
+  onju_touch_threshold_center: "40000"
+  onju_touch_threshold_right: "40000"
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Onju Voice booted; enabling speaker amp and Sendspin microphone source"
+      - output.turn_on: ${onju_speaker_enable_id}
+      - sendspin.source.set_signal:
+          present: true
+
+esp32:
+  board: esp32-s3-devkitc-1
+  cpu_frequency: 240MHz
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+  ignore_not_found: false
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+i2s_audio:
+  - id: ${onju_i2s_bus_id}
+    i2s_lrclk_pin: 13
+    i2s_bclk_pin: 18
+    full_duplex: true
+
+microphone:
+  - platform: i2s_audio
+    id: ${onju_mic_id}
+    i2s_audio_id: ${onju_i2s_bus_id}
+    i2s_din_pin: 17
+    adc_type: external
+    pdm: false
+    channel: stereo
+    sample_rate: ${onju_sample_rate}
+    bits_per_sample: 32bit
+    correct_dc_offset: true
+
+output:
+  - platform: gpio
+    id: ${onju_speaker_enable_id}
+    pin: 21
+
+speaker:
+  - platform: i2s_audio
+    id: ${onju_speaker_hw_id}
+    i2s_audio_id: ${onju_i2s_bus_id}
+    dac_type: external
+    i2s_dout_pin: 12
+    channel: stereo
+    sample_rate: ${onju_sample_rate}
+    bits_per_sample: 32bit
+
+  - platform: mixer
+    id: ${onju_mixer_id}
+    output_speaker: ${onju_speaker_hw_id}
+    num_channels: 2
+    source_speakers:
+      - id: ${onju_media_mixer_input_id}
+      - id: ${onju_announcement_mixer_input_id}
+
+  - platform: resampler
+    id: ${onju_media_resampler_id}
+    output_speaker: ${onju_media_mixer_input_id}
+    bits_per_sample: 32
+
+  - platform: resampler
+    id: ${onju_announcement_resampler_id}
+    output_speaker: ${onju_announcement_mixer_input_id}
+    bits_per_sample: 32
+
+sendspin:
+  id: ${onju_sendspin_hub_id}
+  unpaired_access: ${onju_sendspin_unpaired_access}
+  source:
+    microphone:
+      microphone: ${onju_mic_id}
+      channels: [0, 1]
+      bits_per_sample: 16
+    on_streaming_started:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Sendspin microphone stream started"
+      - light.turn_on:
+          id: ${onju_leds_id}
+          brightness: 30%
+          red: 0%
+          green: 80%
+          blue: 100%
+    on_streaming_stopped:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Sendspin microphone stream stopped"
+      - light.turn_off: ${onju_leds_id}
+
+media_source:
+  - platform: sendspin
+    id: ${onju_sendspin_media_source_id}
+  - platform: audio_http
+    id: ${onju_http_media_source_id}
+  - platform: audio_http
+    id: ${onju_http_announcement_source_id}
+
+media_player:
+  - platform: speaker_source
+    id: ${onju_media_player_id}
+    name: "Speaker"
+    volume_initial: ${onju_volume_initial}
+    media_pipeline:
+      speaker: ${onju_media_resampler_id}
+      num_channels: 2
+      sources:
+        - ${onju_sendspin_media_source_id}
+        - ${onju_http_media_source_id}
+    announcement_pipeline:
+      speaker: ${onju_announcement_resampler_id}
+      num_channels: 2
+      sources:
+        - ${onju_http_announcement_source_id}
+
+switch:
+  - platform: template
+    id: ${onju_mic_stream_switch_id}
+    name: "Stream Microphone"
+    optimistic: true
+    restore_mode: ALWAYS_ON
+    turn_on_action:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Offering microphone stream to Sendspin"
+      - sendspin.source.set_signal:
+          present: true
+    turn_off_action:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Withdrawing microphone stream from Sendspin"
+      - sendspin.source.set_signal:
+          present: false
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: ${onju_leds_id}
+    name: "LEDs"
+    pin: 11
+    num_leds: 6
+    chipset: SK6812
+    channel_colors: GRB
+
+esp32_touch:
+  setup_mode: ${onju_touch_setup_mode}
+
+binary_sensor:
+  - platform: esp32_touch
+    name: "Touch Left"
+    pin: 2
+    threshold: ${onju_touch_threshold_left}
+    on_press:
+      - logger.log:
+          tag: onju_voice
+          level: DEBUG
+          format: "Touch Left pressed: volume down"
+      - media_player.volume_down: ${onju_media_player_id}
+
+  - platform: esp32_touch
+    name: "Touch Center"
+    pin: 3
+    threshold: ${onju_touch_threshold_center}
+    on_press:
+      - logger.log:
+          tag: onju_voice
+          level: DEBUG
+          format: "Touch Center pressed: toggling microphone stream"
+      - switch.toggle: ${onju_mic_stream_switch_id}
+
+  - platform: esp32_touch
+    name: "Touch Right"
+    pin: 4
+    threshold: ${onju_touch_threshold_right}
+    on_press:
+      - logger.log:
+          tag: onju_voice
+          level: DEBUG
+          format: "Touch Right pressed: volume up"
+      - media_player.volume_up: ${onju_media_player_id}
+
+  - platform: gpio
+    name: "Mute Switch"
+    pin:
+      number: 38
+      mode:
+        input: true
+        pullup: true
+    on_press:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Hardware mute switch engaged"
+      - switch.turn_off: ${onju_mic_stream_switch_id}
+    on_release:
+      - logger.log:
+          tag: onju_voice
+          level: INFO
+          format: "Hardware mute switch released"
+      - switch.turn_on: ${onju_mic_stream_switch_id}
