@@ -6,10 +6,37 @@ substitutions:
   bmc_password: !secret rig_bmc_password
   stable_post_code_update_limit: "10"
   slow_poll_interval_ms: "10000"
+  # The BIOS log's "Boot Completed" SEL entries use this sensor number.
+  boot_completed_sensor_number: "34"
+  boot_completed_check_interval: 5s
 
 packages:
   esp32-base: !include packages/esp32-base.esp.yaml
   zero: !include packages/esp32s3-zero.esp.yaml
+
+esphome:
+  includes:
+    - include/rig_friend_boot_state.h
+  on_boot:
+    then:
+      - lambda: |-
+          time_t restored_epoch = 0;
+          bool restored_boot_completed = false;
+          if (!rig_friend::restore_boot_state(restored_epoch, restored_boot_completed)) {
+            ESP_LOGI("rig_friend", "No saved boot to restore (reset reason %d)", static_cast<int>(esp_reset_reason()));
+            return;
+          }
+
+          id(last_reset_epoch) = restored_epoch;
+          id(last_reset_time_valid) = true;
+          id(boot_completed) = restored_boot_completed;
+          id(boot_state_restored) = true;
+          ESP_LOGI(
+              "rig_friend",
+              "Restored the boot that started at %s (boot completed: %s, reset reason %d)",
+              ESPTime::from_epoch_local(restored_epoch).strftime("%Y-%m-%d %H:%M:%S %Z").c_str(),
+              YESNO(restored_boot_completed),
+              static_cast<int>(esp_reset_reason()));
 
 http_request:
   verify_ssl: false
@@ -46,9 +73,51 @@ globals:
     type: bool
     initial_value: "false"
 
+  # Redfish rejects the web API session, so its requests use Basic auth.
+  - id: bmc_basic_authorization
+    type: std::string
+    initial_value: |-
+      []() {
+        const std::string credentials = R"bmc(${bmc_username}:${bmc_password})bmc";
+        return "Basic " + base64_encode(reinterpret_cast<const uint8_t *>(credentials.data()), credentials.size());
+      }()
+  # "$" "filter" keeps ESPHome from reading $filter as a substitution.
+  - id: boot_completed_entries_url
+    type: std::string
+    initial_value: |-
+      std::string(
+          "${bmc_url}/redfish/v1/Systems/Self/LogServices/BIOS/Entries"
+          "?$" "filter=SensorNumber%20eq%20${boot_completed_sensor_number}")
+  - id: boot_completed_entry_count
+    type: int
+    initial_value: "0"
+
+  # A boot starts when the first power reading after the ESP starts is on, or
+  # when the host goes from off to on. The wall-clock time is resolved later,
+  # because the Home Assistant clock may not be synced yet.
+  - id: last_reset_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: last_reset_epoch
+    type: time_t
+    initial_value: "0"
+  - id: last_reset_time_valid
+    type: bool
+    initial_value: "false"
+  - id: boot_completed
+    type: bool
+    initial_value: "false"
+  # Set when a software reset restored the saved boot, so the first "on" power
+  # reading continues that boot instead of starting a new one.
+  - id: boot_state_restored
+    type: bool
+    initial_value: "false"
+
 # Home Assistant state follows BMC observations.
 # BIOS POST Code reports hex, "--" when absent, "Off", or "Unavailable".
 # Host Power reports observed power as a binary sensor.
+# Boot Completed turns on once the BIOS log has a "Boot Completed" entry
+# created at or after Last Reset Time, the start of the current boot.
 binary_sensor:
   - platform: template
     id: host_power_sensor
@@ -61,7 +130,29 @@ binary_sensor:
 
       return id(host_powered);
 
+  - platform: template
+    id: boot_completed_sensor
+    name: Boot Completed
+    lambda: |-
+      if (!id(host_power_state_valid)) {
+        return {};
+      }
+
+      return id(boot_completed);
+
 text_sensor:
+  - platform: template
+    id: last_reset_time_sensor
+    name: Last Reset Time
+    device_class: timestamp
+    update_interval: 1s
+    lambda: |-
+      if (!id(last_reset_time_valid)) {
+        return {};
+      }
+
+      return {ESPTime::from_epoch_utc(id(last_reset_epoch)).strftime("%Y-%m-%dT%H:%M:%SZ")};
+
   - platform: template
     id: bios_post_code_sensor
     name: BIOS POST Code
@@ -293,10 +384,25 @@ script:
                           id(stable_post_code_updates) = 0;
                           id(stable_post_code_class) = 0;
                           id(slow_post_code_polling) = true;
+                          id(boot_completed) = false;
+                          if (id(last_reset_time_valid)) {
+                            rig_friend::save_boot_state(id(last_reset_epoch), false);
+                          }
                           id(post_code_display).update();
-                        } else if (!was_power_state_valid || !was_powered) {
-                          ESP_LOGI("rig_friend", "The host is powered");
+                        } else if (!was_power_state_valid && id(boot_state_restored)) {
+                          ESP_LOGI("rig_friend", "The host is powered; continuing the restored boot");
                           id(slow_post_code_polling) = false;
+                        } else if (!was_power_state_valid || !was_powered) {
+                          ESP_LOGI(
+                              "rig_friend",
+                              "The host is powered; a boot started (%s)",
+                              was_power_state_valid ? "power went from off to on" : "host was on when Rig Friend started");
+                          id(slow_post_code_polling) = false;
+
+                          id(last_reset_ms) = millis();
+                          id(last_reset_time_valid) = false;
+                          id(boot_completed) = false;
+                          rig_friend::forget_boot_state();
                         }
                 on_error:
                   then:
@@ -415,7 +521,138 @@ script:
                               id(post_code_response_valid) = false;
                               id(post_code_display).update();
 
+  # Entries are assumed to be listed oldest first (only one has been observed).
+  # The BMC rejects $skip=0, so the first request reads the entry count and the
+  # second fetches only the newest entry.
+  - id: check_boot_completed
+    mode: single
+    then:
+      - lambda: ESP_LOGI("rig_friend", "Counting the BIOS log's Boot Completed entries");
+      - http_request.get:
+          url: !lambda return id(boot_completed_entries_url) + "&$" "skip=1&$" "top=1";
+          request_headers:
+            Authorization: !lambda return id(bmc_basic_authorization).c_str();
+          capture_response: true
+          max_response_buffer_size: 3000
+          on_response:
+            then:
+              - lambda: |-
+                  id(boot_completed_entry_count) = 0;
+                  if (response->status_code != 200) {
+                    ESP_LOGE("rig_friend", "Boot Completed count request failed with HTTP status %d", response->status_code);
+                    return;
+                  }
+
+                  json::parse_json(body, [](JsonObject root) -> bool {
+                    id(boot_completed_entry_count) = root["Members@odata.count"];
+                    return true;
+                  });
+                  if (id(boot_completed_entry_count) == 0) {
+                    ESP_LOGI("rig_friend", "The BIOS log has no Boot Completed entries yet");
+                  }
+          on_error:
+            then:
+              - lambda: |-
+                  ESP_LOGE("rig_friend", "Boot Completed count request failed");
+                  id(boot_completed_entry_count) = 0;
+      - if:
+          condition:
+            lambda: return id(boot_completed_entry_count) > 0;
+          then:
+            - lambda: |-
+                ESP_LOGI(
+                    "rig_friend",
+                    "Fetching the newest of %d Boot Completed entries",
+                    id(boot_completed_entry_count));
+            - http_request.get:
+                url: !lambda |-
+                  const int count = id(boot_completed_entry_count);
+                  if (count == 1) {
+                    return id(boot_completed_entries_url) + "&$" "top=1";
+                  }
+                  return id(boot_completed_entries_url) + str_sprintf("&$" "skip=%d&$" "top=1", count - 1);
+                request_headers:
+                  Authorization: !lambda return id(bmc_basic_authorization).c_str();
+                capture_response: true
+                max_response_buffer_size: 3000
+                on_response:
+                  then:
+                    - lambda: |-
+                        if (response->status_code != 200) {
+                          ESP_LOGE("rig_friend", "Boot Completed entry request failed with HTTP status %d", response->status_code);
+                          return;
+                        }
+
+                        std::string created;
+                        json::parse_json(body, [&created](JsonObject root) -> bool {
+                          created = root["Members"][0]["Created"].as<std::string>();
+                          return true;
+                        });
+
+                        // Created looks like 2026-12-07T05:40:40-05:00.
+                        constexpr size_t LOCAL_TIME_LENGTH = 19;
+                        std::string local_time = created.substr(0, LOCAL_TIME_LENGTH);
+                        local_time[10] = ' ';
+                        ESPTime created_time{};
+                        ESPTime::strptime(local_time, created_time);
+                        created_time.recalc_timestamp_utc(false);
+
+                        const int offset_sign = created[19] == '-' ? -1 : 1;
+                        const int offset_seconds =
+                            offset_sign * (std::stoi(created.substr(20, 2)) * 3600 + std::stoi(created.substr(23, 2)) * 60);
+                        const time_t created_epoch = created_time.timestamp - offset_seconds;
+
+                        if (created_epoch < id(last_reset_epoch)) {
+                          ESP_LOGI(
+                              "rig_friend",
+                              "The newest Boot Completed entry (%s) predates the last reset; still booting",
+                              created.c_str());
+                          return;
+                        }
+
+                        id(boot_completed) = true;
+                        rig_friend::save_boot_state(id(last_reset_epoch), true);
+                        ESP_LOGI(
+                            "rig_friend",
+                            "Boot completed at %s, %lld s after the last reset",
+                            created.c_str(),
+                            static_cast<long long>(created_epoch - id(last_reset_epoch)));
+                on_error:
+                  then:
+                    - lambda: ESP_LOGE("rig_friend", "Boot Completed entry request failed");
+
 interval:
+  - interval: ${boot_completed_check_interval}
+    then:
+      - lambda: |-
+          if (!id(host_power_state_valid) || !id(host_powered) || id(last_reset_time_valid)) {
+            return;
+          }
+
+          const ESPTime now = id(esptime).now();
+          if (!now.is_valid()) {
+            ESP_LOGI("rig_friend", "Waiting for the clock to sync before recording the last reset time");
+            return;
+          }
+
+          const uint32_t seconds_since_reset = (millis() - id(last_reset_ms)) / 1000;
+          id(last_reset_epoch) = now.timestamp - seconds_since_reset;
+          id(last_reset_time_valid) = true;
+          rig_friend::save_boot_state(id(last_reset_epoch), id(boot_completed));
+          ESP_LOGI(
+              "rig_friend",
+              "Recorded the last reset time as %s",
+              ESPTime::from_epoch_local(id(last_reset_epoch)).strftime("%Y-%m-%d %H:%M:%S %Z").c_str());
+      - if:
+          condition:
+            lambda: |-
+              return id(host_power_state_valid) &&
+                     id(host_powered) &&
+                     id(last_reset_time_valid) &&
+                     !id(boot_completed);
+          then:
+            - script.execute: check_boot_completed
+
   - interval: 100ms
     then:
       - if:
