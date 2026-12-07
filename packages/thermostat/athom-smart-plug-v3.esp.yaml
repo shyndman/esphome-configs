@@ -64,12 +64,10 @@ uart:
   stop_bits: 1
   parity: EVEN
 
-globals:
-  - id: total_energy
-    type: float
-    restore_value: yes
-    initial_value: "0.0"
+packages:
+  cse7766-sensors: !include ../cse7766-sensors.esp.yaml
 
+globals:
   - id: restore_mode
     type: int
     restore_value: yes
@@ -114,92 +112,6 @@ binary_sensor:
           - ON for at least 4s
         then:
           - button.press: restart_button
-
-sensor:
-  - platform: cse7766
-    id: athom_cse7766
-    current:
-      name: "Current"
-      icon: mdi:current-ac
-      filters:
-        - throttle_average: 4s
-        - lambda: if (x < 0.060) return 0.0; else return x; # For the chip will report less than 3w power when no load is connected
-      on_value_range:
-        - above: 15.0
-          then:
-            - switch.turn_off: relay
-
-    voltage:
-      name: "Voltage"
-      icon: mdi:sine-wave
-      filters:
-        - throttle_average: 4s
-
-    power:
-      name: "Power"
-      id: power_sensor
-      icon: mdi:power
-      filters:
-        - throttle_average: 4s
-        - lambda: if (x < 3.0) return 0.0; else return x; # For the chip will report less than 3w power when no load is connected
-
-    energy:
-      name: "Energy"
-      id: energy
-      icon: mdi:lightning-bolt
-      unit_of_measurement: kWh
-      filters:
-        - throttle: 4s
-        # Multiplication factor from W to kW is 0.001
-        - multiply: 0.001
-      on_value:
-        then:
-          - lambda: |-
-              static float previous_energy_value = 0.0;
-              float current_energy_value = id(energy).state;
-              id(total_energy) += current_energy_value - previous_energy_value;
-              previous_energy_value = current_energy_value;
-              id(total_energy_sensor).update();
-
-    apparent_power:
-      name: "Apparent Power"
-      icon: mdi:power
-      filters:
-        - throttle_average: 4s
-
-    reactive_power:
-      name: "Reactive Power"
-      icon: mdi:flash
-      filters:
-        - throttle_average: 4s
-
-    power_factor:
-      name: "Power Factor"
-      icon: mdi:percent-outline
-      filters:
-        - throttle_average: 4s
-
-  - platform: template
-    name: "Total Energy"
-    id: total_energy_sensor
-    unit_of_measurement: kWh
-    device_class: "energy"
-    state_class: "total_increasing"
-    icon: mdi:lightning-bolt
-    accuracy_decimals: 3
-    lambda: |-
-      return id(total_energy);
-    update_interval: 4s
-
-  - platform: total_daily_energy
-    name: "Total Daily Energy"
-    restore: true
-    power_id: power_sensor
-    unit_of_measurement: kWh
-    icon: mdi:hours-24
-    accuracy_decimals: 3
-    filters:
-      - multiply: 0.001
 
 switch:
   - platform: gpio

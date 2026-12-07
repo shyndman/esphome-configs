@@ -1,5 +1,5 @@
-defaults:
-  power_sensor_update_frequency: 15s
+packages:
+  cse7766-sensors: !include cse7766-sensors.esp.yaml
 
 esp8266:
   board: esp12e
@@ -12,7 +12,7 @@ preferences:
 logger:
   baud_rate: 0 # (UART logging interferes with cse7766)
   logs:
-    sensor: DEBUG # (Overide any global setting, to VERBOSE will spamming the cse7766 sensors)
+    sensor: INFO # Avoid verbose CSE7766 sensor logs.
 
 uart:
   rx_pin: RX
@@ -28,43 +28,6 @@ binary_sensor:
       inverted: True
     on_press:
       - switch.toggle: relay
-
-sensor:
-  - platform: cse7766
-    current:
-      name: Current
-      accuracy_decimals: 2
-      filters:
-        - throttle_average: ${power_sensor_update_frequency}
-    voltage:
-      name: Voltage
-      accuracy_decimals: 2
-      filters:
-        - throttle_average: ${power_sensor_update_frequency}
-    power:
-      name: Power
-      accuracy_decimals: 2
-      id: daily_power
-      filters:
-        - throttle_average: ${power_sensor_update_frequency}
-    energy:
-      name: Energy
-      accuracy_decimals: 2
-      filters:
-        - throttle: ${power_sensor_update_frequency}
-    apparent_power: #(only available with version 2024.3.0 or greater)
-      name: Apparent Power
-      filters:
-        - throttle_average: ${power_sensor_update_frequency}
-    power_factor: #(only available with version 2024.3.0 or greater)
-      name: Power Factor
-      accuracy_decimals: 2
-      filters:
-        - throttle_average: ${power_sensor_update_frequency}
-  - platform: total_daily_energy #(Optional, not specific to cse7766)
-    name: Daily Energy
-    power_id: daily_power
-    accuracy_decimals: 2
 
 switch:
   - platform: gpio

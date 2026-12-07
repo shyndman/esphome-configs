@@ -1,6 +1,7 @@
+# Do not turn off; this plug is used mostly for power use measurement.
 substitutions:
-  friendly_name: "Rig Plug"
-  name: "rig_plug"
+  friendly_name: "Rig Plug Support"
+  name: "rig_plug_support"
 
 packages:
   susan-device-base: !include packages/device-base.esp.yaml

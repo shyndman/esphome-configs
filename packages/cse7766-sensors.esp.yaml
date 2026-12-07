@@ -1,0 +1,73 @@
+defaults:
+  power_sensor_update_frequency: 4s
+  overcurrent_cutoff_amps: "15.0"
+  wh_to_kwh_factor: "0.001"
+
+sensor:
+  - platform: cse7766
+    id: cse7766_meter
+
+    current:
+      name: "Current"
+      icon: mdi:current-ac
+      filters:
+        - throttle_average: ${power_sensor_update_frequency}
+      on_value_range:
+        - above: ${overcurrent_cutoff_amps}
+          then:
+            - logger.log:
+                level: WARN
+                format: "Over-current detected (%.2f A > ${overcurrent_cutoff_amps} A); turning off relay"
+                args: ['x']
+            - switch.turn_off: relay
+
+    voltage:
+      name: "Voltage"
+      icon: mdi:sine-wave
+      filters:
+        - throttle_average: ${power_sensor_update_frequency}
+
+    power:
+      name: "Power"
+      id: power_sensor
+      icon: mdi:power
+      filters:
+        - throttle_average: ${power_sensor_update_frequency}
+
+    energy:
+      name: "Energy"
+      id: energy
+      icon: mdi:lightning-bolt
+      unit_of_measurement: kWh
+      accuracy_decimals: 3
+      filters:
+        - throttle: ${power_sensor_update_frequency}
+        - multiply: ${wh_to_kwh_factor}
+
+    apparent_power:
+      name: "Apparent Power"
+      icon: mdi:power
+      filters:
+        - throttle_average: ${power_sensor_update_frequency}
+
+    reactive_power:
+      name: "Reactive Power"
+      icon: mdi:flash
+      filters:
+        - throttle_average: ${power_sensor_update_frequency}
+
+    power_factor:
+      name: "Power Factor"
+      icon: mdi:percent-outline
+      filters:
+        - throttle_average: ${power_sensor_update_frequency}
+
+  - platform: total_daily_energy
+    name: "Total Daily Energy"
+    restore: true
+    power_id: power_sensor
+    unit_of_measurement: kWh
+    icon: mdi:hours-24
+    accuracy_decimals: 3
+    filters:
+      - multiply: ${wh_to_kwh_factor}

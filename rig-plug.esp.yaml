@@ -1,6 +1,6 @@
 substitutions:
-  friendly_name: 'Office Secondary Plug'
-  name: 'office_secondary_plug'
+  friendly_name: 'Rig Plug'
+  name: 'rig_plug'
 
 packages:
   device-base: !include packages/device-base.esp.yaml
