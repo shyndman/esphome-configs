@@ -28,8 +28,7 @@ substitutions:
   friendly_name: Theoretical Thermostat
   name: theoretical_thermostat
   hvac_min_off_time: 2min
-  ha_disconnect_lockout_time: 3min
-  ha_lockout_bypass_delta: '4.0'
+  ambient_offset_update_interval: 20min
   # Drives the onboard NeoPixel (pcb_led) as a boot/wifi/api status indicator.
   system_status_led_id: pcb_led
 
@@ -43,40 +42,217 @@ esphome:
   on_boot:
     priority: -100
     then:
-      - logger.log:
-          level: INFO
-          format: 'Cold boot: entering %s Home Assistant lockout'
-          args: ['"${ha_disconnect_lockout_time}"']
-      - script.execute: ha_lockout_timer
+      - script.execute: refresh_temperature_source
+      - lambda: |-
+          static constexpr int UNCALIBRATED_OFFSET_TENTHS = 2147483647;
+          const bool calibrated = id(ambient_temperature_offset_tenths) != UNCALIBRATED_OFFSET_TENTHS;
+
+          ESP_LOGI("thermostat",
+                   "Boot complete: Ambient Temperature Offset %.1f C (%s); climate mode=%s, target=[%.1f, %.1f] C",
+                   id(ambient_temperature_offset_sensor).state,
+                   calibrated ? "restored from flash" : "uncalibrated default",
+                   LOG_STR_ARG(climate::climate_mode_to_string(id(climate_control).mode)),
+                   id(climate_control).target_temperature_low,
+                   id(climate_control).target_temperature_high);
 
 api:
   reboot_timeout: 10min
   on_client_connected:
     then:
-      - component.update: effective_target_room_temperature
+      - lambda: |-
+          const bool state_subscriber_present =
+              esphome::api::global_api_server != nullptr &&
+              esphome::api::global_api_server->is_connected_with_state_subscription();
+          ESP_LOGI("thermostat",
+                   "API client connected (%s, state_subscriber_present=%d)",
+                   client_info.c_str(), state_subscriber_present ? 1 : 0);
   on_client_disconnected:
     then:
-      - component.update: effective_target_room_temperature
+      - lambda: |-
+          static constexpr const char *HA_CLIENT_PREFIX = "Home Assistant";
+          const bool is_ha_client = client_info.rfind(HA_CLIENT_PREFIX, 0) == 0;
+          const bool state_subscriber_present =
+              esphome::api::global_api_server != nullptr &&
+              esphome::api::global_api_server->is_connected_with_state_subscription();
+
+          ESP_LOGW("thermostat",
+                   "API client disconnected (%s, is_ha_client=%d, state_subscriber_present=%d)",
+                   client_info.c_str(), is_ha_client ? 1 : 0, state_subscriber_present ? 1 : 0);
+
+          if (is_ha_client || !state_subscriber_present) {
+            id(invalidate_active_area_temperature).execute();
+          }
 
 globals:
-  # 0 = HA normal, 1 = lockout (idle), 2 = fallback (DHT22), 3 = bypass latched (DHT22)
-  - id: ha_fallback_state
+  # Persisted in tenths of °C (Active Area Temperature - Controller Ambient Temperature);
+  # INT32_MAX (2147483647) marks an uncalibrated controller in a single atomic NVS record.
+  - id: ambient_temperature_offset_tenths
+    type: int
+    restore_value: yes
+    initial_value: '2147483647'
+  # True only after Home Assistant delivers a finite Active Area Temperature
+  # during the current session.
+  - id: active_area_temperature_fresh
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  # -1 = uninitialized, 0 = waiting for valid temperature, 1 = Active Area Temperature, 2 = Offline Fallback
+  - id: temperature_source_mode
     type: int
     restore_value: no
-    initial_value: '1'
+    initial_value: '-1'
+  - id: ambient_offset_refresh_needed
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 script:
-  - id: ha_lockout_timer
+  - id: handle_active_area_temperature_update
     mode: single
     then:
-      - delay: ${ha_disconnect_lockout_time}
       - lambda: |-
-          if (id(ha_fallback_state) == 1) {
-            id(ha_fallback_state) = 2;
-            ESP_LOGW("thermostat",
-                     "Home Assistant lockout expired; falling back to onboard DHT22 temperature");
+          const bool state_subscriber_present =
+              esphome::api::global_api_server != nullptr &&
+              esphome::api::global_api_server->is_connected_with_state_subscription();
+          const bool reading_valid = id(active_area_temperature).has_state() &&
+                                     std::isfinite(id(active_area_temperature).state);
+          id(active_area_temperature_fresh) = state_subscriber_present && reading_valid;
+      - script.execute: refresh_temperature_source
+
+  - id: invalidate_active_area_temperature
+    mode: single
+    then:
+      - lambda: 'id(active_area_temperature_fresh) = false;'
+      - script.execute: refresh_temperature_source
+
+  - id: record_ambient_temperature_offset
+    mode: single
+    then:
+      - lambda: |-
+          static constexpr int UNCALIBRATED_OFFSET_TENTHS = 2147483647;
+          static constexpr float TENTHS_PER_DEGREE_C = 10.0f;
+
+          id(ambient_offset_refresh_needed) = false;
+
+          const bool state_subscriber_present =
+              esphome::api::global_api_server != nullptr &&
+              esphome::api::global_api_server->is_connected_with_state_subscription();
+          if (!state_subscriber_present) {
+            id(active_area_temperature_fresh) = false;
           }
-      - component.update: effective_target_room_temperature
+
+          const bool controller_valid = id(controller_ambient_temperature).has_state() &&
+                                        std::isfinite(id(controller_ambient_temperature).state);
+
+          if (!id(active_area_temperature_fresh) || !controller_valid) {
+            ESP_LOGD("thermostat",
+                     "Skipping Ambient Temperature Offset sample (active_area_fresh=%d, controller_valid=%d)",
+                     id(active_area_temperature_fresh) ? 1 : 0, controller_valid ? 1 : 0);
+            return;
+          }
+
+          const float active_area_c = id(active_area_temperature).state;
+          const float controller_c = id(controller_ambient_temperature).state;
+          const int sampled_tenths = static_cast<int>(
+              std::lround((active_area_c - controller_c) * TENTHS_PER_DEGREE_C));
+          const float sampled_offset_c = static_cast<float>(sampled_tenths) / TENTHS_PER_DEGREE_C;
+
+          const int stored_tenths = id(ambient_temperature_offset_tenths);
+          const bool first_calibration = stored_tenths == UNCALIBRATED_OFFSET_TENTHS;
+
+          if (!first_calibration && sampled_tenths == stored_tenths) {
+            ESP_LOGD("thermostat",
+                     "Ambient Temperature Offset unchanged at %.1f C (Active Area Temperature %.1f C, Controller Ambient Temperature %.1f C)",
+                     sampled_offset_c, active_area_c, controller_c);
+            return;
+          }
+
+          id(ambient_temperature_offset_tenths) = sampled_tenths;
+          id(ambient_offset_refresh_needed) = true;
+
+          if (first_calibration) {
+            ESP_LOGI("thermostat",
+                     "Initial Ambient Temperature Offset recorded: %.1f C (Active Area Temperature %.1f C, Controller Ambient Temperature %.1f C)",
+                     sampled_offset_c, active_area_c, controller_c);
+          } else {
+            const float previous_offset_c = static_cast<float>(stored_tenths) / TENTHS_PER_DEGREE_C;
+            ESP_LOGI("thermostat",
+                     "Updated Ambient Temperature Offset from %.1f C to %.1f C (Active Area Temperature %.1f C, Controller Ambient Temperature %.1f C)",
+                     previous_offset_c, sampled_offset_c, active_area_c, controller_c);
+          }
+
+  - id: refresh_temperature_source
+    mode: single
+    then:
+      - lambda: |-
+          const bool state_subscriber_present =
+              esphome::api::global_api_server != nullptr &&
+              esphome::api::global_api_server->is_connected_with_state_subscription();
+          if (!state_subscriber_present) {
+            id(active_area_temperature_fresh) = false;
+          }
+      - if:
+          condition:
+            lambda: |-
+              static constexpr int UNCALIBRATED_OFFSET_TENTHS = 2147483647;
+              return id(ambient_temperature_offset_tenths) == UNCALIBRATED_OFFSET_TENTHS;
+          then:
+            - script.execute: record_ambient_temperature_offset
+      - if:
+          condition:
+            lambda: 'return !id(ambient_temperature_offset_sensor).has_state() || id(ambient_offset_refresh_needed);'
+          then:
+            - lambda: 'id(ambient_offset_refresh_needed) = false;'
+            - component.update: ambient_temperature_offset_sensor
+      - component.update: estimated_active_area_temperature
+      - lambda: |-
+          static constexpr int UNCALIBRATED_OFFSET_TENTHS = 2147483647;
+          static constexpr int MODE_WAITING = 0;
+          static constexpr int MODE_ACTIVE_AREA = 1;
+          static constexpr int MODE_OFFLINE_FALLBACK = 2;
+
+          const bool estimated_valid = id(estimated_active_area_temperature).has_state() &&
+                                       std::isfinite(id(estimated_active_area_temperature).state);
+
+          int next_mode = MODE_WAITING;
+          if (id(active_area_temperature_fresh)) {
+            next_mode = MODE_ACTIVE_AREA;
+          } else if (estimated_valid) {
+            next_mode = MODE_OFFLINE_FALLBACK;
+          }
+
+          if (next_mode != id(temperature_source_mode)) {
+            const bool calibrated = id(ambient_temperature_offset_tenths) != UNCALIBRATED_OFFSET_TENTHS;
+
+            if (next_mode == MODE_ACTIVE_AREA) {
+              ESP_LOGI("thermostat",
+                       "Using Active Area Temperature %.1f C from Home Assistant",
+                       id(active_area_temperature).state);
+            } else if (next_mode == MODE_OFFLINE_FALLBACK) {
+              ESP_LOGW("thermostat",
+                       "Entering Offline Fallback with Estimated Active Area Temperature %.1f C (Controller Ambient Temperature %.1f C, Ambient Temperature Offset %.1f C, calibrated=%d)",
+                       id(estimated_active_area_temperature).state,
+                       id(controller_ambient_temperature).state,
+                       id(ambient_temperature_offset_sensor).state,
+                       calibrated ? 1 : 0);
+            } else {
+              ESP_LOGW("thermostat",
+                       "Waiting for a valid Active Area Temperature or Controller Ambient Temperature");
+            }
+
+            id(temperature_source_mode) = next_mode;
+          }
+      - component.update: effective_active_area_temperature
+
+interval:
+  - interval: ${ambient_offset_update_interval}
+    then:
+      - script.execute: record_ambient_temperature_offset
+      - if:
+          condition:
+            lambda: 'return id(ambient_offset_refresh_needed);'
+          then:
+            - script.execute: refresh_temperature_source
 
 logger:
   level: DEBUG
@@ -104,12 +280,13 @@ climate:
         target_temperature: ${thermostat_temp_step}
         current_temperature: 0.1
       max_humidity: 60%
-    on_boot_restore_from: DEFAULT_PRESET
+    on_boot_restore_from: MEMORY
     default_preset: home
-    # This sensor falls back on the thermostat's internal thermometer if the
-    # Home Assistant room temperature sensor is unavailable.
-    sensor: effective_target_room_temperature
-    humidity_sensor: target_room_humidity
+    startup_delay: true
+    # Uses Active Area Temperature from Home Assistant when online, cutting over
+    # to Estimated Active Area Temperature during Offline Fallback.
+    sensor: effective_active_area_temperature
+    humidity_sensor: active_area_humidity
     heat_deadband: 0.5
     heat_overrun: ${thermostat_heat_overrun}
     cool_deadband: 0.5
@@ -176,103 +353,98 @@ climate:
     <<: *preset_anchor
 
 sensor:
-  # Room
+  # Active Area Temperature from Home Assistant (existing HA entity name kept
+  # intact for dashboard and automation compatibility).
   - platform: homeassistant
     name: Target Room Temperature
-    id: target_room_temperature
+    id: active_area_temperature
     entity_id: sensor.theoretical_thermostat_target_room_temperature
-    on_raw_value:
+    on_value:
       then:
-        - component.update: effective_target_room_temperature
+        - script.execute: handle_active_area_temperature_update
 
   - platform: homeassistant
     name: Target Room Humidity
-    id: target_room_humidity
+    id: active_area_humidity
     entity_id: sensor.theoretical_thermostat_target_room_humidity
 
-  # On-device climate sensor. Fallback for room temperature when Home Assistant
-  # is unavailable.
+  # Controller Ambient Temperature next to the furnace (existing HA entity names
+  # kept intact for dashboard and history compatibility).
   - platform: dht
     pin: 2
     model: DHT22
     update_interval: 30s
     temperature:
       name: 'DHT22 Temperature'
-      id: dht_temperature
+      id: controller_ambient_temperature
+      on_value:
+        then:
+          - script.execute: refresh_temperature_source
     humidity:
       name: 'DHT22 Humidity'
-      id: dht_humidity
+      id: controller_ambient_humidity
 
   - platform: template
-    name: Effective Room Temperature
-    id: effective_target_room_temperature
+    name: Ambient Temperature Offset
+    id: ambient_temperature_offset_sensor
     unit_of_measurement: '°C'
-    device_class: 'temperature'
+    device_class: temperature_delta
     state_class: measurement
     accuracy_decimals: 1
-    update_interval: 30s
-    internal: True
+    entity_category: diagnostic
+    update_interval: never
     lambda: |-
-      static constexpr int STATE_HA_NORMAL = 0;
-      static constexpr int STATE_LOCKOUT = 1;
-      static constexpr int STATE_FALLBACK = 2;
-      static constexpr int STATE_BYPASS = 3;
-      static constexpr float BYPASS_DELTA_C = ${ha_lockout_bypass_delta}f;
+      static constexpr int UNCALIBRATED_OFFSET_TENTHS = 2147483647;
+      static constexpr float DEFAULT_AMBIENT_TEMPERATURE_OFFSET_C = 0.0f;
+      static constexpr float TENTHS_PER_DEGREE_C = 10.0f;
 
-      const bool ha_connected = esphome::api::global_api_server != nullptr &&
-                                esphome::api::global_api_server->is_connected();
-      const bool ha_valid = ha_connected &&
-                            id(target_room_temperature).has_state() &&
-                            !std::isnan(id(target_room_temperature).state);
-
-      if (ha_valid) {
-        if (id(ha_lockout_timer).is_running()) {
-          id(ha_lockout_timer).stop();
-        }
-        if (id(ha_fallback_state) != STATE_HA_NORMAL) {
-          ESP_LOGI("thermostat",
-                   "Home Assistant room temperature restored (%.1f C); exiting lockout/fallback",
-                   id(target_room_temperature).state);
-          id(ha_fallback_state) = STATE_HA_NORMAL;
-        }
-        return id(target_room_temperature).state;
+      if (id(ambient_temperature_offset_tenths) == UNCALIBRATED_OFFSET_TENTHS) {
+        return DEFAULT_AMBIENT_TEMPERATURE_OFFSET_C;
       }
 
-      if (id(ha_fallback_state) == STATE_HA_NORMAL) {
-        id(ha_fallback_state) = STATE_LOCKOUT;
-        id(ha_lockout_timer).execute();
-        ESP_LOGW("thermostat",
-                 "Home Assistant temperature unavailable (api_connected=%d); entering %s lockout",
-                 ha_connected ? 1 : 0, "${ha_disconnect_lockout_time}");
-      }
+      return static_cast<float>(id(ambient_temperature_offset_tenths)) / TENTHS_PER_DEGREE_C;
 
-      const bool dht_valid = id(dht_temperature).has_state() &&
-                             !std::isnan(id(dht_temperature).state);
-
-      if (id(ha_fallback_state) == STATE_LOCKOUT) {
-        if (!id(ha_lockout_timer).is_running()) {
-          id(ha_lockout_timer).execute();
-        }
-        if (dht_valid) {
-          const float dht = id(dht_temperature).state;
-          const float low = id(climate_control).target_temperature_low;
-          const float high = id(climate_control).target_temperature_high;
-          const bool too_cold = !std::isnan(low) && dht <= (low - BYPASS_DELTA_C);
-          const bool too_hot = !std::isnan(high) && dht >= (high + BYPASS_DELTA_C);
-
-          if (too_cold || too_hot) {
-            id(ha_fallback_state) = STATE_BYPASS;
-            id(ha_lockout_timer).stop();
-            ESP_LOGW("thermostat",
-                     "Lockout bypassed: DHT22 %.1f C is >= %.1f C outside target [%.1f, %.1f] C; latching fallback",
-                     dht, BYPASS_DELTA_C, low, high);
-            return dht;
-          }
-        }
+  - platform: template
+    name: Estimated Active Area Temperature
+    id: estimated_active_area_temperature
+    unit_of_measurement: '°C'
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    entity_category: diagnostic
+    update_interval: never
+    lambda: |-
+      if (!id(controller_ambient_temperature).has_state() ||
+          !std::isfinite(id(controller_ambient_temperature).state) ||
+          !id(ambient_temperature_offset_sensor).has_state() ||
+          !std::isfinite(id(ambient_temperature_offset_sensor).state)) {
         return NAN;
       }
 
-      return dht_valid ? id(dht_temperature).state : NAN;
+      return id(controller_ambient_temperature).state + id(ambient_temperature_offset_sensor).state;
+
+  - platform: template
+    name: Effective Active Area Temperature
+    id: effective_active_area_temperature
+    unit_of_measurement: '°C'
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+    internal: true
+    lambda: |-
+      static constexpr int MODE_ACTIVE_AREA = 1;
+      static constexpr int MODE_OFFLINE_FALLBACK = 2;
+
+      if (id(temperature_source_mode) == MODE_ACTIVE_AREA) {
+        return id(active_area_temperature).state;
+      }
+
+      if (id(temperature_source_mode) == MODE_OFFLINE_FALLBACK) {
+        return id(estimated_active_area_temperature).state;
+      }
+
+      return NAN;
 
 switch:
   # The override switches allow manual control of the HVAC system. When
