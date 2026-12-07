@@ -13,26 +13,14 @@ esphome:
       then:
         - logger.log:
             tag: kitchen_radar
-            format: "Starting dim purple PCB LED breathing effect"
-        - light.turn_on:
+            format: "Turning off PCB LED to avoid interfering with TEMT6000"
+        - light.turn_off:
             id: pcb_led
-            brightness: 1%
-            red: 70%
-            green: 0%
-            blue: 100%
-            effect: Breathe
+            transition_length: 0s
 
 light:
   - id: !extend pcb_led
-    # Keep low brightness levels visible on the 8-bit LED.
-    gamma_correct: 1.0
-    effects:
-      - pulse:
-          name: Breathe
-          transition_length: 2s
-          update_interval: 2s
-          min_brightness: 1%
-          max_brightness: 8%
+    restore_mode: ALWAYS_OFF
 
 # TinyUSB UAC owns the ESP32-S3's single USB PHY, so keep serial logging off USB.
 logger:
@@ -57,6 +45,8 @@ binary_sensor:
       name: Moving Target
     has_still_target:
       name: Still Target
+    calibration:
+      name: Calibration Running
   - platform: uac_mic
     host_active:
       name: Microphone Host Active
@@ -73,11 +63,73 @@ sensor:
       name: Still Energy
     detection_distance:
       name: Detection Distance
+    g0:
+      move_energy:
+        name: Gate 0 Move Energy
+      still_energy:
+        name: Gate 0 Still Energy
+    g1:
+      move_energy:
+        name: Gate 1 Move Energy
+      still_energy:
+        name: Gate 1 Still Energy
+    g2:
+      move_energy:
+        name: Gate 2 Move Energy
+      still_energy:
+        name: Gate 2 Still Energy
+    g3:
+      move_energy:
+        name: Gate 3 Move Energy
+      still_energy:
+        name: Gate 3 Still Energy
+    g4:
+      move_energy:
+        name: Gate 4 Move Energy
+      still_energy:
+        name: Gate 4 Still Energy
+    g5:
+      move_energy:
+        name: Gate 5 Move Energy
+      still_energy:
+        name: Gate 5 Still Energy
+    g6:
+      move_energy:
+        name: Gate 6 Move Energy
+      still_energy:
+        name: Gate 6 Still Energy
+    g7:
+      move_energy:
+        name: Gate 7 Move Energy
+      still_energy:
+        name: Gate 7 Still Energy
+    g8:
+      move_energy:
+        name: Gate 8 Move Energy
+      still_energy:
+        name: Gate 8 Still Energy
   - platform: uac_mic
     rms:
       name: Microphone RMS Level
     peak:
       name: Microphone Peak Level
+  - platform: adc
+    id: kitchen_illuminance
+    name: Illuminance
+    pin: 17
+    attenuation: 12db
+    update_interval: 47ms
+    device_class: illuminance
+    state_class: measurement
+    unit_of_measurement: lx
+    filters:
+      - sliding_window_moving_average:
+          window_size: 40
+          send_every: 40
+      - lambda: |-
+          constexpr float load_resistor_ohms = 10000.0f;
+          constexpr float lux_per_amp = 2000000.0f;
+          return (x / load_resistor_ohms) * lux_per_amp;
 
 text_sensor:
   - platform: ld2410
@@ -85,6 +137,8 @@ text_sensor:
       name: LD2410 Firmware
     mac_address:
       name: LD2410 MAC
+    calibration_result:
+      name: Calibration Result
 
 number:
   - platform: ld2410
@@ -94,9 +148,77 @@ number:
       name: Max Move Distance Gate
     max_still_distance_gate:
       name: Max Still Distance Gate
+    g0:
+      move_threshold:
+        name: Gate 0 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 0 Still Threshold
+        mode: box
+    g1:
+      move_threshold:
+        name: Gate 1 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 1 Still Threshold
+        mode: box
+    g2:
+      move_threshold:
+        name: Gate 2 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 2 Still Threshold
+        mode: box
+    g3:
+      move_threshold:
+        name: Gate 3 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 3 Still Threshold
+        mode: box
+    g4:
+      move_threshold:
+        name: Gate 4 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 4 Still Threshold
+        mode: box
+    g5:
+      move_threshold:
+        name: Gate 5 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 5 Still Threshold
+        mode: box
+    g6:
+      move_threshold:
+        name: Gate 6 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 6 Still Threshold
+        mode: box
+    g7:
+      move_threshold:
+        name: Gate 7 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 7 Still Threshold
+        mode: box
+    g8:
+      move_threshold:
+        name: Gate 8 Move Threshold
+        mode: box
+      still_threshold:
+        name: Gate 8 Still Threshold
+        mode: box
   - platform: uac_mic
     gain:
       name: Microphone Gain
+
+select:
+  - platform: ld2410
+    distance_resolution:
+      name: Distance Resolution
 
 switch:
   - platform: ld2410
@@ -116,6 +238,8 @@ button:
       name: Factory Reset Radar
     query_params:
       name: Query Radar Params
+    background_correction:
+      name: Calibrate Radar
 
 external_components:
   - source:
