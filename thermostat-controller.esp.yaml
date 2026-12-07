@@ -28,6 +28,8 @@ substitutions:
   friendly_name: Theoretical Thermostat
   name: theoretical_thermostat
   hvac_min_off_time: 2min
+  ha_disconnect_lockout_time: 3min
+  ha_lockout_bypass_delta: '4.0'
   # Drives the onboard NeoPixel (pcb_led) as a boot/wifi/api status indicator.
   system_status_led_id: pcb_led
 
@@ -36,6 +38,45 @@ packages:
   zero: !include packages/esp32s3-zero.esp.yaml
   thermostat-shared: !include packages/thermostat/defaults.esp.yaml
   rgb-status-led: !include packages/rgb-status-led.esp.yaml
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - logger.log:
+          level: INFO
+          format: 'Cold boot: entering %s Home Assistant lockout'
+          args: ['"${ha_disconnect_lockout_time}"']
+      - script.execute: ha_lockout_timer
+
+api:
+  reboot_timeout: 10min
+  on_client_connected:
+    then:
+      - component.update: effective_target_room_temperature
+  on_client_disconnected:
+    then:
+      - component.update: effective_target_room_temperature
+
+globals:
+  # 0 = HA normal, 1 = lockout (idle), 2 = fallback (DHT22), 3 = bypass latched (DHT22)
+  - id: ha_fallback_state
+    type: int
+    restore_value: no
+    initial_value: '1'
+
+script:
+  - id: ha_lockout_timer
+    mode: single
+    then:
+      - delay: ${ha_disconnect_lockout_time}
+      - lambda: |-
+          if (id(ha_fallback_state) == 1) {
+            id(ha_fallback_state) = 2;
+            ESP_LOGW("thermostat",
+                     "Home Assistant lockout expired; falling back to onboard DHT22 temperature");
+          }
+      - component.update: effective_target_room_temperature
 
 logger:
   level: DEBUG
@@ -140,6 +181,9 @@ sensor:
     name: Target Room Temperature
     id: target_room_temperature
     entity_id: sensor.theoretical_thermostat_target_room_temperature
+    on_raw_value:
+      then:
+        - component.update: effective_target_room_temperature
 
   - platform: homeassistant
     name: Target Room Humidity
@@ -169,16 +213,66 @@ sensor:
     update_interval: 30s
     internal: True
     lambda: |-
+      static constexpr int STATE_HA_NORMAL = 0;
+      static constexpr int STATE_LOCKOUT = 1;
+      static constexpr int STATE_FALLBACK = 2;
+      static constexpr int STATE_BYPASS = 3;
+      static constexpr float BYPASS_DELTA_C = ${ha_lockout_bypass_delta}f;
+
       const bool ha_connected = esphome::api::global_api_server != nullptr &&
                                 esphome::api::global_api_server->is_connected();
-      if (ha_connected && id(target_room_temperature).has_state() &&
-          !isnan(id(target_room_temperature).state)) {
+      const bool ha_valid = ha_connected &&
+                            id(target_room_temperature).has_state() &&
+                            !std::isnan(id(target_room_temperature).state);
+
+      if (ha_valid) {
+        if (id(ha_lockout_timer).is_running()) {
+          id(ha_lockout_timer).stop();
+        }
+        if (id(ha_fallback_state) != STATE_HA_NORMAL) {
+          ESP_LOGI("thermostat",
+                   "Home Assistant room temperature restored (%.1f C); exiting lockout/fallback",
+                   id(target_room_temperature).state);
+          id(ha_fallback_state) = STATE_HA_NORMAL;
+        }
         return id(target_room_temperature).state;
       }
-      if (id(dht_temperature).has_state() && !isnan(id(dht_temperature).state)) {
-        return id(dht_temperature).state;
+
+      if (id(ha_fallback_state) == STATE_HA_NORMAL) {
+        id(ha_fallback_state) = STATE_LOCKOUT;
+        id(ha_lockout_timer).execute();
+        ESP_LOGW("thermostat",
+                 "Home Assistant temperature unavailable (api_connected=%d); entering %s lockout",
+                 ha_connected ? 1 : 0, "${ha_disconnect_lockout_time}");
       }
-      return NAN;
+
+      const bool dht_valid = id(dht_temperature).has_state() &&
+                             !std::isnan(id(dht_temperature).state);
+
+      if (id(ha_fallback_state) == STATE_LOCKOUT) {
+        if (!id(ha_lockout_timer).is_running()) {
+          id(ha_lockout_timer).execute();
+        }
+        if (dht_valid) {
+          const float dht = id(dht_temperature).state;
+          const float low = id(climate_control).target_temperature_low;
+          const float high = id(climate_control).target_temperature_high;
+          const bool too_cold = !std::isnan(low) && dht <= (low - BYPASS_DELTA_C);
+          const bool too_hot = !std::isnan(high) && dht >= (high + BYPASS_DELTA_C);
+
+          if (too_cold || too_hot) {
+            id(ha_fallback_state) = STATE_BYPASS;
+            id(ha_lockout_timer).stop();
+            ESP_LOGW("thermostat",
+                     "Lockout bypassed: DHT22 %.1f C is >= %.1f C outside target [%.1f, %.1f] C; latching fallback",
+                     dht, BYPASS_DELTA_C, low, high);
+            return dht;
+          }
+        }
+        return NAN;
+      }
+
+      return dht_valid ? id(dht_temperature).state : NAN;
 
 switch:
   # The override switches allow manual control of the HVAC system. When
